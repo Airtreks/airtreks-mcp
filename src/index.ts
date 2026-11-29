@@ -18,9 +18,10 @@ const PKG_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version || "0.0.0";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } from "./lib/stats.js";
-import { lookupKey, registerKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
+import { lookupKey, registerKey, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
-import { runAsCaller } from "./lib/caller.js";
+import { runAsCaller, type CallerContext } from "./lib/caller.js";
+import { callerGroup, hashId, recordToolCall, sanitizeClient, clientFromUserAgent } from "./lib/usage.js";
 import { TOOLS, normalizeCityArgs, toolAnnotations, toolMeta } from "./tools/registry.js";
 import { handleRest } from "./rest.js";
 import { handleFavicon } from "./favicon.js";
@@ -41,9 +42,11 @@ function tracked(name: string, fn: (args: any) => any) {
     trackToolCall(name, args);
     try {
       const result = await fn(args);
+      recordToolCall(name, result);
       return { content: [{ type: "text" as const, text: JSON.stringify(result, null, 2) }] };
     } catch (err: any) {
       trackError();
+      recordToolCall(name, undefined, true);
       return { content: [{ type: "text" as const, text: JSON.stringify({ error: err.message }) }] };
     }
   };
@@ -82,7 +85,7 @@ async function startHttp() {
   const PORT = parseInt(process.env.PORT || "3000", 10);
 
   // Session store: sessionId -> { transport, server, lastUsed, hasApiKey }
-  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; lastUsed: number; hasApiKey: boolean }>();
+  const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; lastUsed: number; hasApiKey: boolean; client?: string }>();
 
   // Clean up stale sessions every 5 minutes
   setInterval(() => {
@@ -106,6 +109,13 @@ async function startHttp() {
 
     transport.onclose = () => sessions.delete(sid);
     sessions.set(sid, { transport, server: mcpServer, lastUsed: Date.now(), hasApiKey });
+
+    // The client announces its name in the handshake ("claude-ai", "openai-mcp", ...).
+    // Keep it so every later call in this session can be counted by client (AIR-1401).
+    mcpServer.server.oninitialized = () => {
+      const s = sessions.get(sid);
+      if (s) s.client = sanitizeClient(mcpServer.server.getClientVersion()?.name);
+    };
 
     return { sid, transport, server: mcpServer };
   }
@@ -202,6 +212,40 @@ async function startHttp() {
         res.end(JSON.stringify({ error: "Unauthorized" }));
         return;
       }
+      // POST /keys with {"name": "..."} mints an internal key for our own testing and tooling (AIR-1401).
+      // Only internal keys can be made here. The key is shown once; list and revoke work as before.
+      if (req.method === "POST") {
+        let body = "";
+        for await (const chunk of req) {
+          body += chunk;
+          if (body.length > 4 * 1024) {
+            res.writeHead(413, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Request body too large." }));
+            req.destroy();
+            return;
+          }
+        }
+        try {
+          const { name } = JSON.parse(body);
+          if (typeof name !== "string" || !name.trim() || name.length > 60) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Provide \"name\" (1 to 60 characters), for example the person or tool this key is for" }));
+            return;
+          }
+          const created = createInternalKey(name.trim());
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            apiKey: created.key,
+            name: created.name,
+            tier: created.tier,
+            usage: "Send as header X-API-Key, or add ?key=... to the MCP URL. Calls with this key count as internal in /stats.",
+          }));
+        } catch {
+          res.writeHead(400, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Invalid JSON body. Send {\"name\": \"sean-claude-code\"}" }));
+        }
+        return;
+      }
       // DELETE /keys with {"key": "at_..."} or {"email": "..."} revokes (AIR-458)
       if (req.method === "DELETE") {
         let body = "";
@@ -242,6 +286,8 @@ async function startHttp() {
 
       // Who to charge paid searches to, for the per-caller spend cap (AIR-1311)
       let callerKey = "";
+      // Who is calling, for usage stats (AIR-1401): group and hashes only
+      let usageCtx: CallerContext | undefined;
 
       // Auth + rate limiting on POST requests
       if (req.method === "POST") {
@@ -261,6 +307,11 @@ async function startHttp() {
         const dailyLimit = keyRecord ? keyRecord.dailyLimit : platform ? platform.dailyLimit : 100;
         const hdrSession = req.headers["mcp-session-id"] as string | undefined;
         callerKey = platform && hdrSession ? `sess:${hdrSession}` : bucketKey;
+        usageCtx = {
+          group: callerGroup(keyRecord, matchPlatform(ip)?.name),
+          ipHash: hashId(ip),
+          sessionHash: hdrSession ? hashId(hdrSession) : undefined,
+        };
         // On a shared platform pool, check this conversation's own share FIRST —
         // peeked, not charged, so a request that is about to be refused does not
         // also spend from the pool everyone else is drawing on.
@@ -308,7 +359,7 @@ async function startHttp() {
       if (sessionId && sessions.has(sessionId)) {
         const session = sessions.get(sessionId)!;
         session.lastUsed = Date.now();
-        await runAsCaller(callerKey, () => session.transport.handleRequest(req, res));
+        await runAsCaller(callerKey, () => session.transport.handleRequest(req, res), usageCtx && { ...usageCtx, client: session.client });
         return;
       }
 
@@ -318,9 +369,10 @@ async function startHttp() {
         // claude.ai connectors can only pass it in the URL.
         const sessionKey = apiKeyFromRequest(req.headers as Record<string, unknown>, url);
         const hasKey = !!(sessionKey && lookupKey(sessionKey));
-        const { transport, server: mcpServer } = createSession(hasKey);
+        const { sid, transport, server: mcpServer } = createSession(hasKey);
         await mcpServer.connect(transport);
-        await runAsCaller(callerKey, () => transport.handleRequest(req, res));
+        // The session id is minted here, so hash it now: this first request carries no header yet.
+        await runAsCaller(callerKey, () => transport.handleRequest(req, res), usageCtx && { ...usageCtx, sessionHash: hashId(sid), client: clientFromUserAgent(req.headers["user-agent"]) });
         return;
       }
 

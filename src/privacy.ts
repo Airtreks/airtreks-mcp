@@ -31,7 +31,15 @@ and how it is used.</p>
 <h2>What we collect</h2>
 <ul>
 <li><strong>Request metadata.</strong> Your IP address, used for rate limiting and
-daily aggregate usage statistics (request counts and unique-visitor counts).</li>
+daily aggregate usage statistics (request counts and unique-visitor counts).
+We also keep daily counts of which tool was called, what kind of result it
+returned (for example, more information needed, or a trip request created), and
+which AI platform or client software connected (the name the client announces,
+such as Claude or ChatGPT). To count distinct visitors we store a short one-way
+hash of your IP address that uses a salt that is replaced every day, so it cannot
+be turned back into your address or matched across days. For the last few days we
+keep, for each conversation, only the order of tools called and their result
+types, with none of the inputs.</li>
 <li><strong>Tool inputs.</strong> The parameters sent to our tools (city codes,
 dates, cabin, number of travellers) are used to answer the request. For the
 routing tools, we keep only aggregate counters of which tools and routes are

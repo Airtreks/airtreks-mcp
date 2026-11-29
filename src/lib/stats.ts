@@ -6,6 +6,7 @@
  */
 
 import { readJson, writeJson } from "./store.js";
+import { getUsage } from "./usage.js";
 
 interface SerializedDayStats {
   date: string;
@@ -143,6 +144,8 @@ export function getStats() {
     uptime: Math.round((Date.now() - startTimeMs) / 1000),
     today: todayStats,
     history: allDays,
+    // Who called and what came back, by day (AIR-1401)
+    usage: getUsage(),
   };
 }
 

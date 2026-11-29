@@ -6,6 +6,7 @@ import { checkRateLimit, getRateLimitHeaders } from "./lib/rate-limit.js";
 import { matchPlatform } from "./lib/cidr.js";
 import { lookupKey, apiKeyFromRequest } from "./lib/api-keys.js";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit } from "./lib/stats.js";
+import { callerGroup, hashId, recordToolCall, clientFromUserAgent } from "./lib/usage.js";
 
 // Parallel REST surface for the MCP tools (AIR-461). Many agent frameworks
 // consume REST, not MCP — same tools, same rate limits, plain JSON in/out.
@@ -79,9 +80,11 @@ export async function executeRestTool(name: string, args: unknown, hasApiKey: bo
   trackToolCall(name, parsed.data);
   try {
     const result = await tool.fn(normalizeCityArgs(parsed.data));
+    recordToolCall(name, result);
     return { status: 200, body: result };
   } catch (err: any) {
     trackError();
+    recordToolCall(name, undefined, true);
     return { status: 500, body: { error: err.message } };
   }
 }
@@ -235,7 +238,15 @@ export async function handleRest(req: IncomingMessage, res: ServerResponse, url:
     return true;
   }
 
-  const result = await runAsCaller(bucketKey, () => executeRestTool(name, args, !!keyRecord));
+  const result = await runAsCaller(
+    bucketKey,
+    () => executeRestTool(name, args, !!keyRecord),
+    {
+      group: callerGroup(keyRecord, matchPlatform(ip)?.name),
+      client: `rest:${clientFromUserAgent(req.headers["user-agent"])}`,
+      ipHash: hashId(ip),
+    },
+  );
   res.writeHead(result.status, { "Content-Type": "application/json", ...corsFor(name), ...getRateLimitHeaders(rl) });
   res.end(JSON.stringify(result.body, null, 2));
   return true;

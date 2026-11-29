@@ -14,7 +14,7 @@ export interface ApiKey {
   email: string;
   name: string;
   created: string;
-  tier: "free" | "pro" | "partner";
+  tier: "free" | "pro" | "partner" | "internal";
   dailyLimit: number;
   enabled: boolean;
 }
@@ -52,6 +52,31 @@ export function registerKey(email: string, name: string): ApiKey {
     created: new Date().toISOString(),
     tier: "free",
     dailyLimit: 100,
+    enabled: true,
+  };
+  store.keys.push(key);
+  save();
+  return key;
+}
+
+/** Requests a day an internal key may make: ours, so effectively no limit. */
+export const INTERNAL_DAILY_LIMIT = 100000;
+
+/**
+ * A key for our own testing and tooling (AIR-1401). Calls made with it are
+ * counted as "internal" in usage stats, so they are not mistaken for travelers.
+ * Always a new key: one per person or tool, named so it can be revoked on its own.
+ */
+export function createInternalKey(name: string): ApiKey {
+  load();
+  const slug = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40) || "internal";
+  const key: ApiKey = {
+    key: generateKey(),
+    email: `internal+${slug}@airtreks.invalid`,
+    name,
+    created: new Date().toISOString(),
+    tier: "internal",
+    dailyLimit: INTERNAL_DAILY_LIMIT,
     enabled: true,
   };
   store.keys.push(key);
