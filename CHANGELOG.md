@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Alliance roster
+- Star Alliance list: ITA Airways (AZ) added, SAS (SK) removed. SAS left Star Alliance on 2024-08-31 and ITA Airways joined on 2026-04-01.
+
 From the Grok test of 1.2.9 (AIR-1391).
 
 ### trip_idea_create
