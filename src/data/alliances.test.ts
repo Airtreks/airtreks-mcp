@@ -13,8 +13,12 @@ test("Star Alliance roster: 26 members, ITA Airways in, SAS out", () => {
   assert.equal(findCarrier("SK"), null);
 });
 
-test("oneworld roster has no duplicates and does not include LATAM (left 2020)", () => {
+// oneworld lists 15 members on oneworld.com/members, Fiji Airways included.
+test("oneworld roster: 15 members with Fiji Airways, no duplicates, no LATAM (left 2020)", () => {
   const codes = oneworld.carriers.map((c) => c.code);
+  assert.equal(codes.length, 15);
+  assert.ok(codes.includes("FJ"));
+  assert.equal(findCarrier("fj")?.alliance.name, "oneworld");
   assert.equal(new Set(codes).size, codes.length);
   assert.ok(!codes.includes("LA"));
   assert.ok(excludedCarriers.some((c) => c.code === "LA"));

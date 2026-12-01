@@ -60,6 +60,7 @@ export const oneworld: Alliance = {
     { code: "RJ", name: "Royal Jordanian", region: "Middle East" },
     { code: "UL", name: "SriLankan", region: "Asia" },
     { code: "WY", name: "Oman Air", region: "Middle East" },
+    { code: "FJ", name: "Fiji Airways", region: "Oceania" },
   ],
   poisonCarriers: ["AI", "SA", "AT", "MH", "IB"],
 };
