@@ -9,6 +9,7 @@ import { fareProductMatchSchema, fareProductMatch } from "./fare-product-match.j
 import { customRouteBuildSchema, customRouteBuild } from "./custom-route-build.js";
 import { planRouteSchema, planRoute } from "./plan-route.js";
 import { tripIdeaCreateSchema, tripIdeaCreate } from "./trip-idea-create.js";
+import { tripBuildSchema, tripBuild } from "./trip-build.js";
 import { routeEstimateSchema, routeEstimate } from "./route-estimate.js";
 import { fareQuoteSchema, fareQuote } from "./fare-quote.js";
 import {
@@ -63,6 +64,16 @@ export interface ToolDef {
 }
 
 const RAW_TOOLS: ToolDef[] = [
+  {
+    name: "trip_build",
+    title: "Build a Trip, Step by Step",
+    description: "Build a multi-stop trip from one line of Trip-Pipe, e.g. 'LAX | NRT 4n | BKK 3n | ~HAN 2n | SGN | SYD | LAX' ('~' = overland, '4n' = nights). Returns each step with leg type, distance and notes, the trip's direction, a TripPlanner link, and an SVG that draws the trip leg by leg so a person can watch it being built. No prices and no airlines: use route_estimate for a price range.",
+    schema: tripBuildSchema,
+    fn: tripBuild,
+    readOnly: true,
+    requiresKey: false,
+    status: { invoking: "Building your trip…", invoked: "Trip built" },
+  },
   {
     name: "plan_route",
     title: "Plan a Multi-City Route",

@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### trip_build (new)
+- Build a trip headlessly from one line of Trip-Pipe (`LAX | NRT 4n | ~HAN 2n | SGN | LAX`; `~` = overland, `4n` = nights). Returns each step with leg type, distance and notes, direction, a TripPlanner link, and an SVG that draws the trip leg by leg. Strict: one unknown code draws nothing. Free, no upstream searches, no prices or airlines.
+
+## Unreleased
+
 ### Alliance roster
 - Star Alliance list: ITA Airways (AZ) added, SAS (SK) removed. SAS left Star Alliance on 2024-08-31 and ITA Airways joined on 2026-04-01.
 - oneworld list: Fiji Airways (FJ) added. It was a member that the list had left out since the first release.
