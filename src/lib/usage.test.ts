@@ -15,7 +15,9 @@ const realLog = console.log;
 console.log = () => {};
 test.after(() => { console.log = realLog; });
 
-const D1 = new Date("2026-12-01T10:00:00Z");
+// Today, not a fixed day: usage and journeys older than a couple of weeks are dropped, so a fixed date goes stale.
+const D1 = new Date();
+const DAY1 = D1.toISOString().slice(0, 10);
 const D2 = new Date("2026-12-02T10:00:00Z");
 
 function call(ctx: Parameters<typeof runAsCaller>[2], tool: string, result: unknown, at: Date = D1, threw = false) {
@@ -93,7 +95,7 @@ test("recordToolCall counts by group, client, tool and outcome, and counts disti
   call({ ...ctx, ipHash: "ip2", sessionHash: "s2" }, "route_estimate", { low: 3 });
   call({ group: "anthropic", client: "claude-ai", ipHash: "ip3", sessionHash: "s3" }, "fare_quote", { options: [{}] });
 
-  const day = usage.getUsage().find((d) => d.date === "2026-12-01")!;
+  const day = usage.getUsage().find((d) => d.date === DAY1)!;
   const find = (g: string, c: string, t: string, o: string) => day.calls.find((x) => x.group === g && x.client === c && x.tool === t && x.outcome === o);
   assert.equal(find("internal", "claude-code", "route_estimate", "ok")?.count, 3);
   assert.equal(find("anthropic", "claude-ai", "fare_quote", "ok")?.count, 1);
@@ -103,7 +105,7 @@ test("recordToolCall counts by group, client, tool and outcome, and counts disti
 test("a call with no request context is counted as local, and writes no caller hash", () => {
   usage.reloadUsage();
   usage.recordToolCall("hub_check", { ok: true }, false, D1);
-  const day = usage.getUsage().find((d) => d.date === "2026-12-01")!;
+  const day = usage.getUsage().find((d) => d.date === DAY1)!;
   assert.equal(day.calls.find((x) => x.group === "local" && x.tool === "hub_check")?.count, 1);
   assert.equal(day.callers.local, undefined);
 });
@@ -119,13 +121,13 @@ test("the funnel counts a conversation once per step, and only a created trip co
   // a second conversation that only asks for an estimate
   call({ ...ctx, sessionHash: "sy" }, "route_estimate", {});
 
-  const day = usage.getUsage().find((d) => d.date === "2026-12-01")!;
+  const day = usage.getUsage().find((d) => d.date === DAY1)!;
   assert.equal(day.funnel["openai|estimate"], 2);
   assert.equal(day.funnel["openai|quote"], 1);
   assert.equal(day.funnel["openai|submit_tried"], 1);
   assert.equal(day.funnel["openai|lead_created"], 1);
 
-  const j = usage.getJourneys("2026-12-01").find((x) => x.steps.length === 5)!;
+  const j = usage.getJourneys(DAY1).find((x) => x.steps.length === 5)!;
   assert.deepEqual(j.steps, [
     "route_estimate:ok", "route_estimate:ok", "fare_quote:ok", "trip_idea_create:needs_input", "trip_idea_create:created",
   ]);

@@ -30,7 +30,6 @@ export const starAlliance: Alliance = {
     { code: "CA", name: "Air China", region: "Asia" },
     { code: "AI", name: "Air India", region: "Asia" },
     { code: "NH", name: "ANA", region: "Asia" },
-    { code: "OZ", name: "Asiana", region: "Asia" },
     { code: "BR", name: "EVA Air", region: "Asia" },
     { code: "ZH", name: "Shenzhen", region: "Asia" },
     { code: "SQ", name: "Singapore", region: "Asia" },
@@ -70,6 +69,7 @@ export const allAlliances = [starAlliance, oneworld];
 // LATAM left oneworld in 2020 — zero RTW availability
 export const excludedCarriers = [
   { code: "LA", name: "LATAM", reason: "Left oneworld 2020. Zero RTW class availability." },
+  { code: "OZ", name: "Asiana", reason: "Left Star Alliance after 2026-12-16 and merged into Korean Air (SkyTeam). Cannot be used on a Star RTW fare for any flight after that date." },
 ];
 
 export function findCarrier(code: string): { carrier: Carrier; alliance: Alliance } | null {
