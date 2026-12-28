@@ -34,3 +34,22 @@ test("the email carries the link in both parts and says it is safe to ignore", (
   assert.match(m.text, /ignore this email/);
   assert.match(m.text, /15 minutes/);
 });
+
+test("the key page tells people how to connect and where to go next", () => {
+  const key = "at_" + "b".repeat(48);
+  const html = keyPage(key, "2026-12-30T00:00:00Z", false);
+  assert.match(html, /claude mcp add --transport http airtreks/);
+  assert.match(html, /"X-API-Key": "at_b+"/);
+  assert.match(html, /mcp\.airtreks\.com\/mcp\?key=at_b+/);
+  assert.match(html, /GET https:\/\/mcp\.airtreks\.com\/balance/);
+  assert.match(html, /bookable itinerary/);
+  assert.match(html, /href="https:\/\/airtreks\.com"/);
+  // the key appears only in connection snippets and the box, always escaped
+  assert.ok(!html.includes("<script"));
+});
+
+test("a key that would carry markup is escaped everywhere on the key page", () => {
+  const evil = '"><img src=x onerror=alert(1)>';
+  const html = keyPage(evil, undefined, false);
+  assert.ok(!html.includes("<img src=x"));
+});

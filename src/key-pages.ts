@@ -10,7 +10,7 @@ const shell = (title: string, body: string) => `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="robots" content="noindex"><title>${escapeHtml(title)}</title>
 <style>body{font-family:-apple-system,system-ui,sans-serif;max-width:620px;margin:48px auto;padding:0 20px;line-height:1.55;color:#222}
-code,pre{background:#f4f4f4;border-radius:4px}code{padding:1px 5px}pre{padding:12px;overflow-x:auto;word-break:break-all;white-space:pre-wrap}
+h2{font-size:1.1em;margin-top:1.8em}code,pre{background:#f4f4f4;border-radius:4px}code{padding:1px 5px}pre{padding:12px;overflow-x:auto;word-break:break-all;white-space:pre-wrap}
 button{font-size:1em;padding:10px 18px;border:0;border-radius:6px;background:#1a5fb4;color:#fff;cursor:pointer}</style>
 </head><body>${body}</body></html>`;
 
@@ -21,12 +21,25 @@ export function confirmPage(token: string): string {
 }
 
 export function keyPage(key: string, freeUntil: string | undefined, existing: boolean): string {
+  const k = escapeHtml(key);
   return shell("Your AirTreks MCP key", `<h1>Your AirTreks MCP key</h1>
-<pre>${escapeHtml(key)}</pre>
-<p>${existing ? "You already had a key for this address, so this is the same one." : "Copy it now and keep it private."}</p>
-<p>Send it as the <code>X-API-Key</code> header, or add <code>?key=${escapeHtml(key.slice(0, 6))}...</code> to the MCP URL: <code>https://mcp.airtreks.com/mcp</code>.</p>
-<p>Live fares are free for one day${freeUntil ? ` (until ${escapeHtml(freeUntil)})` : ""}. After that the key has the same limits as using the service with no key, unless you buy searches: call <code>GET /balance</code> with your key to see the options.</p>
-<p>Lost it? Register again with the same address and we will email a new link.</p>`);
+<pre>${k}</pre>
+<p>${existing ? "You already had a key for this address, so this is the same one." : "Copy it now and keep it private. It is shown once."}</p>
+
+<h2>Connect it</h2>
+<p><strong>Claude Code</strong></p>
+<pre>claude mcp add --transport http airtreks https://mcp.airtreks.com/mcp --header "X-API-Key: ${k}"</pre>
+<p><strong>Cursor and most other MCP clients</strong> (<code>mcp.json</code>)</p>
+<pre>{ "mcpServers": { "airtreks": { "url": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${k}" } } } }</pre>
+<p><strong>Claude.ai and other clients that cannot send a header:</strong> use this URL as the connector address.</p>
+<pre>https://mcp.airtreks.com/mcp?key=${k}</pre>
+
+<h2>What you get</h2>
+<p>Live fares are free for one day${freeUntil ? ` (until ${escapeHtml(freeUntil)})` : ""}. Price ranges for any multi-stop trip are always free. After the free day the key has the same limits as using the service with no key, unless you buy searches: call <code>GET https://mcp.airtreks.com/balance</code> with your key to see the options.</p>
+
+<h2>When you have a trip in mind</h2>
+<p>Ask your agent to submit it. AirTreks emails a bookable itinerary and a travel consultant follows up. You can also plan it yourself at <a href="https://airtreks.com">airtreks.com</a>.</p>
+<p>Lost your key? Register again with the same address and we will email a new link.</p>`);
 }
 
 export function messagePage(title: string, message: string): string {
