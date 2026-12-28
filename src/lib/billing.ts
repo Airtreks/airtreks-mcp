@@ -300,7 +300,9 @@ export function getBillingStats() {
     d.cents += c.cents;
     byDay.set(date, d);
   }
-  const balances = Object.values(f.balances).filter((n) => Number.isFinite(n) && n > 0);
+  // Revoked keys no longer hold searches anyone can use.
+  const enabled = new Set(listKeys().filter((k) => k.enabled).map((k) => k.key));
+  const balances = Object.entries(f.balances).filter(([k, n]) => enabled.has(k) && Number.isFinite(n) && n > 0).map(([, n]) => n);
   return {
     days: Array.from(byDay.values()).sort((a, b) => b.date.localeCompare(a.date)),
     searchesSpentByDay: f.spentByDay,

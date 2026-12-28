@@ -471,3 +471,16 @@ test("credits and spend history are kept within their limits", () => {
   for (let i = 0; i < 25; i++) deliver(paid(`evt_many${i}`, keyId, 10));
   assert.equal(billing.getBillingStats().days[0].packs, 25);
 });
+
+test("billing stats do not count searches held by a revoked key", async () => {
+  const { revokeKey } = await import("./api-keys.js");
+  billing._resetBillingForTests();
+  const live = newKey();
+  const gone = newKey();
+  deliver(paid("evt_rv1", live.keyId, 100));
+  deliver(paid("evt_rv2", gone.keyId, 900));
+  revokeKey(gone.rec.key);
+  const stats = billing.getBillingStats();
+  assert.equal(stats.outstandingSearches, 100);
+  assert.equal(stats.keysWithBalance, 1);
+});
