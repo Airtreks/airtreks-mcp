@@ -18,7 +18,7 @@ const PKG_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version || "0.0.0";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } from "./lib/stats.js";
-import { lookupKey, registerKey, registerSelfServeKey, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
+import { lookupKey, registerKey, registerSelfServeKey, effectiveDailyLimit, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
 import { runAsCaller, type CallerContext } from "./lib/caller.js";
 import { callerGroup, hashId, recordToolCall, sanitizeClient, clientFromUserAgent } from "./lib/usage.js";
@@ -200,9 +200,10 @@ async function startHttp() {
             apiKey: created.key,
             tier: created.tier,
             dailyLimit: created.dailyLimit,
+            freeUntil: created.trialEndsAt,
             usage: "Include header: X-API-Key: " + created.key + ", or add ?key=" + created.key + " to the MCP URL. Keep it private.",
             mcpEndpoint: "https://mcp.airtreks.com/mcp",
-            note: "Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
+            note: "Free for 7 days, then the no-key limits apply until you buy a plan. Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
           }));
           return;
         }
@@ -324,7 +325,7 @@ async function startHttp() {
         // anonymous traffic uses IP-based 100/day
         const platform = keyRecord ? null : matchPlatform(ip);
         const bucketKey = keyRecord ? keyRecord.key : platform ? `platform:${platform.name}` : `ip:${ip}`;
-        const dailyLimit = keyRecord ? keyRecord.dailyLimit : platform ? platform.dailyLimit : 100;
+        const dailyLimit = keyRecord ? effectiveDailyLimit(keyRecord) : platform ? platform.dailyLimit : 100;
         const hdrSession = req.headers["mcp-session-id"] as string | undefined;
         callerKey = platform && hdrSession ? `sess:${hdrSession}` : bucketKey;
         usageCtx = {

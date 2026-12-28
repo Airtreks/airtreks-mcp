@@ -9,7 +9,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { lookupKey } from "./api-keys.js";
+import { lookupKey, trialEnded } from "./api-keys.js";
 
 /**
  * What usage tracking (usage.ts, AIR-1401) knows about the request. Hashes only:
@@ -49,9 +49,12 @@ const num = (v: string | undefined, d: number) => {
  */
 export function callerSpendLimit(key: string): number {
   if (key.startsWith("at_")) {
-    const tier = lookupKey(key)?.tier;
-    if (tier === "internal") return num(process.env.CALLER_SPEND_INTERNAL, 100000);
-    if (tier === "free") return num(process.env.CALLER_SPEND_FREE, 300);
+    const rec = lookupKey(key);
+    if (rec?.tier === "internal") return num(process.env.CALLER_SPEND_INTERNAL, 100000);
+    if (rec?.tier === "free") {
+      // A self-serve key falls back to the no-key allowance once its free week is over.
+      return trialEnded(rec) ? num(process.env.CALLER_SPEND_ANON, 50) : num(process.env.CALLER_SPEND_FREE, 300);
+    }
   }
   if (key.startsWith("platform:")) return num(process.env.CALLER_SPEND_PLATFORM, 1000);
   if (key.startsWith("ip:") || key.startsWith("sess:")) return num(process.env.CALLER_SPEND_ANON, 50);

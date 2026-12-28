@@ -4,7 +4,7 @@ import { runAsCaller } from "./lib/caller.js";
 import { TOOLS, normalizeCityArgs, costsUpstream } from "./tools/registry.js";
 import { checkRateLimit, getRateLimitHeaders } from "./lib/rate-limit.js";
 import { matchPlatform } from "./lib/cidr.js";
-import { lookupKey, apiKeyFromRequest } from "./lib/api-keys.js";
+import { lookupKey, apiKeyFromRequest, effectiveDailyLimit } from "./lib/api-keys.js";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit } from "./lib/stats.js";
 import { callerGroup, hashId, recordToolCall, clientFromUserAgent } from "./lib/usage.js";
 
@@ -203,7 +203,7 @@ export async function handleRest(req: IncomingMessage, res: ServerResponse, url:
 
   const platform = keyRecord ? null : matchPlatform(ip);
   const bucketKey = keyRecord ? keyRecord.key : platform ? `platform:${platform.name}` : `ip:${ip}`;
-  const dailyLimit = keyRecord ? keyRecord.dailyLimit : platform ? platform.dailyLimit : 100;
+  const dailyLimit = keyRecord ? effectiveDailyLimit(keyRecord) : platform ? platform.dailyLimit : 100;
   const rl = checkRateLimit(bucketKey, dailyLimit);
 
   if (!rl.allowed) {

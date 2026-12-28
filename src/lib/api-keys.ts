@@ -17,6 +17,8 @@ export interface ApiKey {
   tier: "free" | "pro" | "partner" | "internal";
   dailyLimit: number;
   enabled: boolean;
+  /** Self-serve keys only: the free week ends here (AIR-1535). Absent means no trial. */
+  trialEndsAt?: string;
 }
 
 interface KeyStore {
@@ -62,6 +64,20 @@ export function registerKey(email: string, name: string): ApiKey {
 /** Requests a day a self-serve key may make: more than anonymous (100), still capped (AIR-1535). */
 export const SELF_SERVE_DAILY_LIMIT = 300;
 
+/** Days a self-serve key keeps its higher limits for free. */
+export const TRIAL_DAYS = 7;
+/** Requests a day with no key, and for a key whose free week is over. */
+export const ANON_DAILY_LIMIT = 100;
+
+export function trialEnded(k: Pick<ApiKey, "trialEndsAt">, now: number = Date.now()): boolean {
+  return !!k.trialEndsAt && Date.parse(k.trialEndsAt) <= now;
+}
+
+/** The daily request limit that applies to this key right now. */
+export function effectiveDailyLimit(k: ApiKey, now: number = Date.now()): number {
+  return trialEnded(k, now) ? Math.min(k.dailyLimit, ANON_DAILY_LIMIT) : k.dailyLimit;
+}
+
 export function normalizeEmail(email: string): string {
   return email.trim().toLowerCase();
 }
@@ -88,6 +104,7 @@ export function registerSelfServeKey(email: string, name: string): ApiKey | null
     tier: "free",
     dailyLimit: SELF_SERVE_DAILY_LIMIT,
     enabled: true,
+    trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString(),
   };
   store.keys.push(key);
   save();

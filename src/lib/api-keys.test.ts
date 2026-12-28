@@ -1,13 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 // api-keys.js writes to /data (Railway volume) at import time — point it at a
 // temp dir before the module graph loads.
 process.env.DATA_DIR ||= mkdtempSync(join(tmpdir(), "airtreks-mcp-test-"));
-const { registerSelfServeKey, isPlausibleEmail, SELF_SERVE_DAILY_LIMIT, createInternalKey, registerKey, lookupKey, revokeKey, revokeKeysByEmail, listKeys, apiKeyFromRequest } = await import("./api-keys.js");
+const { trialEnded, effectiveDailyLimit, TRIAL_DAYS, registerSelfServeKey, isPlausibleEmail, SELF_SERVE_DAILY_LIMIT, createInternalKey, registerKey, lookupKey, revokeKey, revokeKeysByEmail, listKeys, apiKeyFromRequest } = await import("./api-keys.js");
 
 test("revokeKey disables an existing key", () => {
   const key = registerKey("revoke-one@example.com", "Revoke One");
@@ -80,4 +80,30 @@ test("spend caps: anonymous < self-serve, internal keys effectively open (AIR-15
   assert.ok(callerSpendLimit(internal.key) >= 100000);
   assert.ok(callerSpendLimit(free.key) > anon);
   assert.equal(callerSpendLimit("platform:anthropic"), 1000);
+});
+
+test("a self-serve key is free for 7 days, then falls back to the no-key limit (AIR-1535)", async () => {
+  const k = registerSelfServeKey("trial@example.com", "")!;
+  const day = 86400000;
+  assert.equal(TRIAL_DAYS, 7);
+  const ends = Date.parse(k.trialEndsAt!);
+  assert.ok(Math.abs(ends - (Date.now() + 7 * day)) < 60000);
+  assert.equal(trialEnded(k, ends - 1), false);
+  assert.equal(effectiveDailyLimit(k, ends - 1), 300);
+  assert.equal(trialEnded(k, ends), true);
+  assert.equal(effectiveDailyLimit(k, ends + day), 100);
+  const { callerSpendLimit } = await import("./caller.js");
+  assert.equal(callerSpendLimit(k.key), 300);
+  // Move the trial end into the past on disk, as if a week had gone by.
+  const file = join(process.env.DATA_DIR!, "api-keys.json");
+  const saved = JSON.parse(readFileSync(file, "utf8"));
+  saved.keys.find((x: any) => x.key === k.key).trialEndsAt = new Date(Date.now() - 1000).toISOString();
+  writeFileSync(file, JSON.stringify(saved));
+  assert.equal(callerSpendLimit(k.key), 50);
+});
+
+test("keys without a trial date never expire: partner and internal keys are unaffected", () => {
+  const partner = registerKey("no-trial@example.com", "");
+  assert.equal(partner.trialEndsAt, undefined);
+  assert.equal(effectiveDailyLimit(partner, Date.now() + 365 * 86400000), partner.dailyLimit);
 });
