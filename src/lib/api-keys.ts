@@ -59,6 +59,41 @@ export function registerKey(email: string, name: string): ApiKey {
   return key;
 }
 
+/** Requests a day a self-serve key may make: more than anonymous (100), still capped (AIR-1535). */
+export const SELF_SERVE_DAILY_LIMIT = 300;
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isPlausibleEmail(email: string): boolean {
+  return email.length <= 254 && /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[a-z]{2,}$/i.test(email);
+}
+
+/**
+ * A key for anyone who gives an email (AIR-1535). The address is not verified,
+ * so this is a gate that collects contact details, not proof of identity. If the
+ * email already has a key this returns null and never reveals the existing key:
+ * the address alone must not be enough to read it.
+ */
+export function registerSelfServeKey(email: string, name: string): ApiKey | null {
+  load();
+  const e = normalizeEmail(email);
+  if (store.keys.some((k) => normalizeEmail(k.email) === e && k.enabled)) return null;
+  const key: ApiKey = {
+    key: generateKey(),
+    email: e,
+    name,
+    created: new Date().toISOString(),
+    tier: "free",
+    dailyLimit: SELF_SERVE_DAILY_LIMIT,
+    enabled: true,
+  };
+  store.keys.push(key);
+  save();
+  return key;
+}
+
 /** Requests a day an internal key may make: ours, so effectively no limit. */
 export const INTERNAL_DAILY_LIMIT = 100000;
 

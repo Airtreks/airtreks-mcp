@@ -18,7 +18,7 @@ const PKG_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version || "0.0.0";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } from "./lib/stats.js";
-import { lookupKey, registerKey, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
+import { lookupKey, registerKey, registerSelfServeKey, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
 import { runAsCaller, type CallerContext } from "./lib/caller.js";
 import { callerGroup, hashId, recordToolCall, sanitizeClient, clientFromUserAgent } from "./lib/usage.js";
@@ -150,13 +150,6 @@ async function startHttp() {
     if (url.pathname === "/register" && req.method === "POST") {
       const regSecret = process.env.REGISTER_SECRET || "";
       const regIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
-      // Registration is closed unless a secret is configured: an open /register
-      // hands out keys, and returns an existing key to anyone who knows the email.
-      if (!regSecret) {
-        res.writeHead(403, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Registration is closed. Contact partnerships@airtreks.com for access." }));
-        return;
-      }
       const regRl = checkRateLimit(`register:${regIp}`, 10);
       if (!regRl.allowed) {
         res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(regRl) });
@@ -180,10 +173,37 @@ async function startHttp() {
           res.end(JSON.stringify({ error: "email is required" }));
           return;
         }
-        // If REGISTER_SECRET is set, require it (prevents spam)
-        if (typeof secret !== "string" || !safeEqual(secret, regSecret)) {
-          res.writeHead(403, { "Content-Type": "application/json" });
-          res.end(JSON.stringify({ error: "Invalid registration secret. Contact partnerships@airtreks.com for access." }));
+        // With the partner secret: the original path, which returns an existing key for the email.
+        // Without one: self-serve (AIR-1535). It never returns an existing key, because an email
+        // address alone must not be enough to read one.
+        if (secret !== undefined) {
+          if (!regSecret || typeof secret !== "string" || !safeEqual(secret, regSecret)) {
+            res.writeHead(403, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Invalid registration secret. Leave it out to register with just your email." }));
+            return;
+          }
+        } else {
+          if (!isPlausibleEmail(email.trim())) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "That does not look like an email address." }));
+            return;
+          }
+          const created = registerSelfServeKey(email, (name || "").slice(0, 100));
+          if (!created) {
+            res.writeHead(409, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "That email already has an API key. Email partnerships@airtreks.com if you need it re-sent." }));
+            return;
+          }
+          console.log(JSON.stringify({ evt: "register", tier: created.tier }));
+          res.writeHead(200, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({
+            apiKey: created.key,
+            tier: created.tier,
+            dailyLimit: created.dailyLimit,
+            usage: "Include header: X-API-Key: " + created.key + ", or add ?key=" + created.key + " to the MCP URL. Keep it private.",
+            mcpEndpoint: "https://mcp.airtreks.com/mcp",
+            note: "Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
+          }));
           return;
         }
         const key = registerKey(email, name || "");
