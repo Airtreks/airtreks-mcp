@@ -343,3 +343,144 @@ test("a purchase through an unmapped payment link is acknowledged, not credited"
   assert.equal(deliver(raw).body.applied, false);
   assert.equal(billing.balanceOf(rec.key), 0);
 });
+
+// ---------------------------------------------------------------------------
+// Monthly and annual plans (AIR-1537)
+// ---------------------------------------------------------------------------
+
+function planStart(eventId: string, keyId: string, subId: string, searches: number, amountTotal = 2500) {
+  return JSON.stringify({
+    id: eventId,
+    type: "checkout.session.completed",
+    data: { object: { mode: "subscription", subscription: subId, payment_status: "paid", client_reference_id: keyId, amount_total: amountTotal, metadata: { searches: String(searches) } } },
+  });
+}
+
+function invoicePaid(eventId: string, subId: string, over: Record<string, unknown> = {}, shape: "old" | "new" = "old") {
+  const base: Record<string, unknown> = { billing_reason: "subscription_cycle", amount_paid: 2500, status: "paid", ...over };
+  if (shape === "old") base.subscription = subId;
+  else base.parent = { subscription_details: { subscription: subId } };
+  return JSON.stringify({ id: eventId, type: "invoice.paid", data: { object: base } });
+}
+
+test("a plan's first payment credits one period, and a renewal credits the next", () => {
+  const { rec, keyId } = newKey();
+  assert.equal(deliver(planStart("evt_plan1", keyId, "sub_A", 1000)).body.applied, true);
+  assert.equal(billing.balanceOf(rec.key), 1000);
+  assert.equal(deliver(invoicePaid("evt_inv1", "sub_A")).body.applied, true);
+  assert.equal(billing.balanceOf(rec.key), 2000, "renewal stacks on what is left");
+});
+
+test("the first invoice of a subscription is not credited twice", () => {
+  const { rec, keyId } = newKey();
+  deliver(planStart("evt_plan2", keyId, "sub_B", 1000));
+  const out = deliver(invoicePaid("evt_inv2", "sub_B", { billing_reason: "subscription_create" }));
+  assert.equal(out.body.ignored, "not a renewal");
+  assert.equal(billing.balanceOf(rec.key), 1000);
+});
+
+test("a renewal delivered twice credits once", () => {
+  const { rec, keyId } = newKey();
+  deliver(planStart("evt_plan3", keyId, "sub_C", 500));
+  const raw = invoicePaid("evt_inv3", "sub_C");
+  deliver(raw);
+  assert.equal(deliver(raw).body.duplicate, true);
+  assert.equal(billing.balanceOf(rec.key), 1000);
+});
+
+test("a renewal is found through the newer invoice shape too", () => {
+  const { rec, keyId } = newKey();
+  deliver(planStart("evt_plan4", keyId, "sub_D", 1000));
+  assert.equal(deliver(invoicePaid("evt_inv4", "sub_D", {}, "new")).body.applied, true);
+  assert.equal(billing.balanceOf(rec.key), 2000);
+});
+
+test("a renewal for a subscription we never saw start credits nobody", () => {
+  const out = deliver(invoicePaid("evt_inv5", "sub_unknown"));
+  assert.equal(out.status, 200);
+  assert.equal(out.body.applied, false);
+});
+
+test("a renewal that charged nothing, or for a revoked key, credits nothing", async () => {
+  const { revokeKey } = await import("./api-keys.js");
+  const a = newKey();
+  deliver(planStart("evt_plan6", a.keyId, "sub_E", 1000));
+  assert.equal(deliver(invoicePaid("evt_inv6", "sub_E", { amount_paid: 0 })).body.applied, false);
+  assert.equal(billing.balanceOf(a.rec.key), 1000);
+
+  const b = newKey();
+  deliver(planStart("evt_plan7", b.keyId, "sub_F", 1000));
+  revokeKey(b.rec.key);
+  assert.equal(deliver(invoicePaid("evt_inv7", "sub_F")).body.applied, false);
+});
+
+test("a cancelled plan simply stops: no invoice, no credit", () => {
+  const { rec, keyId } = newKey();
+  deliver(planStart("evt_plan8", keyId, "sub_G", 1000));
+  const gone = JSON.stringify({ id: "evt_cancel", type: "customer.subscription.deleted", data: { object: { id: "sub_G" } } });
+  assert.equal(deliver(gone).status, 200);
+  assert.equal(billing.balanceOf(rec.key), 1000);
+});
+
+test("a plan renewal of an annual size is credited at that size", () => {
+  const { rec, keyId } = newKey();
+  deliver(planStart("evt_plan9", keyId, "sub_H", 12000, 24000));
+  deliver(invoicePaid("evt_inv9", "sub_H", { amount_paid: 24000 }));
+  assert.equal(billing.balanceOf(rec.key), 24000);
+});
+
+// ---------------------------------------------------------------------------
+// Numbers for the dashboard
+// ---------------------------------------------------------------------------
+
+test("billing stats count sales and revenue by day and say nothing about who bought", () => {
+  billing._resetBillingForTests();
+  const { keyId, rec } = newKey();
+  deliver(paid("evt_s1", keyId, 1000, { amount_total: 2500 }));
+  deliver(planStart("evt_s2", keyId, "sub_S", 5000, 12500));
+  deliver(invoicePaid("evt_s3", "sub_S", { amount_paid: 12500 }));
+  const stats = billing.getBillingStats();
+  const today = stats.days[0];
+  assert.equal(today.packs, 1);
+  assert.equal(today.plans, 1);
+  assert.equal(today.renewals, 1);
+  assert.equal(today.searchesSold, 1000 + 5000 + 5000);
+  assert.equal(today.cents, 2500 + 12500 + 12500);
+  assert.equal(stats.outstandingSearches, 11000);
+  assert.equal(stats.keysWithBalance, 1);
+  assert.equal(stats.subscriptions, 1);
+  const json = JSON.stringify(stats);
+  assert.ok(!json.includes(rec.key) && !json.includes(rec.email) && !json.includes(keyId), "no key, email or key id");
+});
+
+test("searches spent from a balance are counted for the day", () => {
+  billing._resetBillingForTests();
+  const { keyId, rec } = newKey();
+  deliver(paid("evt_sp1", keyId, 100));
+  assert.equal(billing.spendBalance(rec.key, 7), true);
+  assert.equal(billing.spendBalance(rec.key, 3), true);
+  const today = new Date().toISOString().slice(0, 10);
+  assert.equal(billing.getBillingStats().searchesSpentByDay[today], 10);
+  assert.equal(billing.spendBalance(rec.key, 1000), false, "refused spends are not counted");
+  assert.equal(billing.getBillingStats().searchesSpentByDay[today], 10);
+});
+
+test("credits and spend history are kept within their limits", () => {
+  billing._resetBillingForTests();
+  const { keyId } = newKey();
+  for (let i = 0; i < 25; i++) deliver(paid(`evt_many${i}`, keyId, 10));
+  assert.equal(billing.getBillingStats().days[0].packs, 25);
+});
+
+test("billing stats do not count searches held by a revoked key", async () => {
+  const { revokeKey } = await import("./api-keys.js");
+  billing._resetBillingForTests();
+  const live = newKey();
+  const gone = newKey();
+  deliver(paid("evt_rv1", live.keyId, 100));
+  deliver(paid("evt_rv2", gone.keyId, 900));
+  revokeKey(gone.rec.key);
+  const stats = billing.getBillingStats();
+  assert.equal(stats.outstandingSearches, 100);
+  assert.equal(stats.keysWithBalance, 1);
+});

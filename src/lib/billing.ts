@@ -35,6 +35,16 @@ const SIGNATURE_TOLERANCE_SECONDS = 300;
 /** Requests a day a key with a balance may make. High, never unlimited. */
 export const PAID_DAILY_REQUESTS = 5000;
 
+export type CreditKind = "pack" | "plan" | "renewal";
+
+interface CreditRecord {
+  at: string;
+  kind: CreditKind;
+  searches: number;
+  /** What the buyer paid, in the smallest currency unit. No key, email or name is kept here. */
+  cents: number;
+}
+
 interface BalanceFile {
   /** Searches left per API key. */
   balances: Record<string, number>;
@@ -42,11 +52,37 @@ interface BalanceFile {
   lastPaidAt: Record<string, string>;
   /** Stripe event ids already applied. */
   events: string[];
+  /** Subscriptions we have seen start: Stripe subscription id to the key and the searches added each period. */
+  subs: Record<string, { key: string; searches: number }>;
+  /** Recent credits, for the usage dashboard. */
+  credits: CreditRecord[];
+  /** Searches taken from balances, per UTC day. */
+  spentByDay: Record<string, number>;
 }
+
+const MAX_CREDITS_KEPT = 2000;
+const SPENT_DAYS_KEPT = 120;
 
 function load(): BalanceFile {
   const f = readJson<Partial<BalanceFile>>(FILE, {});
-  return { balances: f.balances ?? {}, lastPaidAt: f.lastPaidAt ?? {}, events: f.events ?? [] };
+  return {
+    balances: f.balances ?? {},
+    lastPaidAt: f.lastPaidAt ?? {},
+    events: f.events ?? [],
+    subs: f.subs ?? {},
+    credits: f.credits ?? [],
+    spentByDay: f.spentByDay ?? {},
+  };
+}
+
+function save(f: BalanceFile) {
+  const days = Object.keys(f.spentByDay).sort().slice(-SPENT_DAYS_KEPT);
+  writeJson(FILE, {
+    ...f,
+    events: f.events.slice(-MAX_EVENTS_KEPT),
+    credits: f.credits.slice(-MAX_CREDITS_KEPT),
+    spentByDay: Object.fromEntries(days.map((d) => [d, f.spentByDay[d]])),
+  });
 }
 
 /** A public id for a key: safe to put in a payment link, cannot be turned back into the key. */
@@ -71,7 +107,9 @@ export function spendBalance(key: string, units: number): boolean {
   const have = f.balances[key] ?? 0;
   if (!Number.isFinite(have) || have < cost) return false;
   f.balances[key] = have - cost;
-  writeJson(FILE, f);
+  const day = new Date().toISOString().slice(0, 10);
+  f.spentByDay[day] = (f.spentByDay[day] ?? 0) + cost;
+  save(f);
   return true;
 }
 
@@ -138,7 +176,22 @@ export function packSearches(session: any, packsEnv: string | undefined = proces
   }
 }
 
-const CREDIT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
+const CHECKOUT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
+
+/** Add a credit to a key. The caller has already checked the key and the size. */
+function applyCredit(f: BalanceFile, key: string, searches: number, kind: CreditKind, cents: number, nowMs: number) {
+  f.balances[key] = (f.balances[key] ?? 0) + searches;
+  f.lastPaidAt[key] = new Date(nowMs).toISOString();
+  f.credits.push({ at: new Date(nowMs).toISOString(), kind, searches, cents: Number.isFinite(cents) && cents > 0 ? Math.trunc(cents) : 0 });
+}
+
+const validPack = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_PACK_SEARCHES;
+
+/** The Stripe subscription an invoice belongs to. The id moved between API versions, so look in both places. */
+function invoiceSubscription(inv: any): string | null {
+  const id = inv?.subscription ?? inv?.parent?.subscription_details?.subscription;
+  return typeof id === "string" && id ? id : null;
+}
 
 /**
  * Handle one webhook delivery. Any verified event gets a 200 so Stripe stops
@@ -165,7 +218,8 @@ export function handleStripeWebhook(
   if (!event || typeof event.id !== "string" || typeof event.type !== "string") {
     return { status: 400, body: { error: "Not a Stripe event." } };
   }
-  if (!CREDIT_EVENTS.has(event.type)) return { status: 200, body: { received: true, ignored: event.type } };
+  if (event.type === "invoice.paid") return handleInvoicePaid(event, nowMs);
+  if (!CHECKOUT_EVENTS.has(event.type)) return { status: 200, body: { received: true, ignored: event.type } };
 
   const session = event.data?.object ?? {};
   if (session.payment_status !== "paid") {
@@ -178,22 +232,84 @@ export function handleStripeWebhook(
 
   const searches = packSearches(session);
   const rec = typeof session.client_reference_id === "string" ? findKeyById(session.client_reference_id) : null;
-  if (!rec || !Number.isInteger(searches) || searches < 1 || searches > MAX_PACK_SEARCHES) {
+  if (!rec || !validPack(searches)) {
     // Paid but cannot be applied (unknown key, no pack size). Say so in the log so a person can fix it by hand;
     // answer 200 because retrying the same event will not make it work.
     // The link id is logged so a person can add it to STRIPE_PACKS and credit the buyer by hand.
     console.log(JSON.stringify({ evt: "payment_unapplied", event: event.id, haveKey: !!rec, searches: Number.isFinite(searches) ? searches : null, paymentLink: typeof session.payment_link === "string" ? session.payment_link : null }));
     f.events.push(event.id);
-    writeJson(FILE, { ...f, events: f.events.slice(-MAX_EVENTS_KEPT) });
+    save(f);
     return { status: 200, body: { received: true, applied: false } };
   }
 
-  f.balances[rec.key] = (f.balances[rec.key] ?? 0) + searches;
-  f.lastPaidAt[rec.key] = new Date(nowMs).toISOString();
+  // A subscription link: this first payment adds one period. Remember which key and size the subscription
+  // is for, because later renewals arrive as invoices that name only the subscription.
+  const isPlan = session.mode === "subscription" && typeof session.subscription === "string";
+  if (isPlan) f.subs[session.subscription] = { key: rec.key, searches };
+  applyCredit(f, rec.key, searches, isPlan ? "plan" : "pack", Number(session.amount_total), nowMs);
   f.events.push(event.id);
-  writeJson(FILE, { ...f, events: f.events.slice(-MAX_EVENTS_KEPT) });
-  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, searches }));
+  save(f);
+  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind: isPlan ? "plan" : "pack", searches }));
   return { status: 200, body: { received: true, applied: true } };
+}
+
+/**
+ * A subscription renewed. The first invoice of a subscription is already credited by its checkout
+ * session, so only renewals (billing_reason "subscription_cycle") add searches here.
+ */
+function handleInvoicePaid(event: any, nowMs: number): WebhookResult {
+  const inv = event.data?.object ?? {};
+  if (inv.billing_reason !== "subscription_cycle") {
+    return { status: 200, body: { received: true, ignored: "not a renewal" } };
+  }
+  const f = load();
+  if (f.events.includes(event.id)) return { status: 200, body: { received: true, duplicate: true } };
+
+  const subId = invoiceSubscription(inv);
+  const sub = subId ? f.subs[subId] : undefined;
+  const paidCents = Number(inv.amount_paid);
+  const rec = sub ? listKeys().find((k) => k.enabled && k.key === sub.key) : undefined;
+  if (!sub || !rec || !validPack(sub.searches) || !(paidCents > 0)) {
+    console.log(JSON.stringify({ evt: "renewal_unapplied", event: event.id, subscription: subId, known: !!sub, keyEnabled: !!rec, paidCents: Number.isFinite(paidCents) ? paidCents : null }));
+    f.events.push(event.id);
+    save(f);
+    return { status: 200, body: { received: true, applied: false } };
+  }
+  applyCredit(f, rec.key, sub.searches, "renewal", paidCents, nowMs);
+  f.events.push(event.id);
+  save(f);
+  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind: "renewal", searches: sub.searches }));
+  return { status: 200, body: { received: true, applied: true } };
+}
+
+// ---------------------------------------------------------------------------
+// Numbers for the dashboard
+// ---------------------------------------------------------------------------
+
+/** Sales and balances, with no key, email or name in it. */
+export function getBillingStats() {
+  const f = load();
+  const byDay = new Map<string, { date: string; packs: number; plans: number; renewals: number; searchesSold: number; cents: number }>();
+  for (const c of f.credits) {
+    const date = c.at.slice(0, 10);
+    const d = byDay.get(date) ?? { date, packs: 0, plans: 0, renewals: 0, searchesSold: 0, cents: 0 };
+    if (c.kind === "pack") d.packs++;
+    else if (c.kind === "plan") d.plans++;
+    else d.renewals++;
+    d.searchesSold += c.searches;
+    d.cents += c.cents;
+    byDay.set(date, d);
+  }
+  // Revoked keys no longer hold searches anyone can use.
+  const enabled = new Set(listKeys().filter((k) => k.enabled).map((k) => k.key));
+  const balances = Object.entries(f.balances).filter(([k, n]) => enabled.has(k) && Number.isFinite(n) && n > 0).map(([, n]) => n);
+  return {
+    days: Array.from(byDay.values()).sort((a, b) => b.date.localeCompare(a.date)),
+    searchesSpentByDay: f.spentByDay,
+    outstandingSearches: balances.reduce((a, b) => a + b, 0),
+    keysWithBalance: balances.length,
+    subscriptions: Object.keys(f.subs).length,
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -219,5 +335,5 @@ export function balanceView(key: string, payLink: string | undefined = process.e
 
 /** Test seam. */
 export function _resetBillingForTests() {
-  writeJson(FILE, { balances: {}, lastPaidAt: {}, events: [] });
+  writeJson(FILE, { balances: {}, lastPaidAt: {}, events: [], subs: {}, credits: [], spentByDay: {} });
 }

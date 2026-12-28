@@ -7,6 +7,7 @@
 
 import { readJson, writeJson } from "./store.js";
 import { getUsage } from "./usage.js";
+import { getBillingStats } from "./billing.js";
 
 interface SerializedDayStats {
   date: string;
@@ -146,6 +147,7 @@ export function getStats() {
     history: allDays,
     // Who called and what came back, by day (AIR-1401)
     usage: getUsage(),
+    billing: getBillingStats(),
   };
 }
 
