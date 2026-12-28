@@ -4,6 +4,8 @@ import { findRecentSubmission, recordSubmission, detailOf } from "../lib/recent-
 import { getQuestionsCached } from "../lib/tp-questions.js";
 import { planRoute } from "./plan-route.js";
 import { TRIP_PLANNER_URL } from "../lib/links.js";
+import { currentCaller } from "../lib/caller.js";
+import { allowTripSubmission } from "../lib/trip-limits.js";
 
 export const tripIdeaCreateSchema = {
   // Customer info
@@ -183,6 +185,17 @@ export async function tripIdeaCreate(args: {
       tripIdeaId: recent.tripIdeaId,
       message: `This same trip (same route, dates, passengers and cabin) was already submitted as trip request #${recent.tripIdeaId}, and an AirTreks travel consultant has it. No new request was created and nothing from this call was saved: any new notes or planning answers were not added. If something changed, change the dates, passengers or cabin and submit again, or tell the traveler to reply to their confirmation email.`,
       route: cities.map((c) => c.toUpperCase()).join(" -> "),
+    };
+  }
+
+  // Cap how many trips one caller or one email can create a day (live pricing unlocks on a submitted trip).
+  if (!allowTripSubmission(currentCaller(), email)) {
+    return {
+      success: false,
+      created: false,
+      limited: true,
+      message: "This connection, or this email address, has already sent several trip requests today, and AirTreks has them. No new request was created. If something changed, reply to the confirmation email, or use the trip planner below.",
+      bookWithAirTreks: TRIP_PLANNER_URL,
     };
   }
 

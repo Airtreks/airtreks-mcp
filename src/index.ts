@@ -124,6 +124,12 @@ async function startHttp() {
   const httpServer = createServer(async (req, res) => {
     const url = new URL(req.url || "/", `http://localhost:${PORT}`);
 
+    // Safe defaults on every response. writeHead keeps these.
+    res.setHeader("X-Content-Type-Options", "nosniff");
+    res.setHeader("Strict-Transport-Security", "max-age=31536000; includeSubDomains");
+    res.setHeader("Referrer-Policy", "no-referrer");
+    res.setHeader("X-Frame-Options", "DENY");
+
     // Health check
     if (url.pathname === "/health") {
       res.writeHead(200, { "Content-Type": "application/json" });
@@ -248,6 +254,13 @@ async function startHttp() {
 
     // A key owner's balance and how to add to it.
     if (url.pathname === "/balance" && req.method === "GET") {
+      const balIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+      const balRl = checkRateLimit(`balance:${balIp}`, 300);
+      if (!balRl.allowed) {
+        res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(balRl) });
+        res.end(JSON.stringify({ error: "Too many requests. Try again tomorrow." }));
+        return;
+      }
       const view = balanceView(apiKeyFromRequest(req.headers as Record<string, unknown>, url));
       res.writeHead(view ? 200 : 401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(view ?? { error: "Send your API key in the X-API-Key header." }));
