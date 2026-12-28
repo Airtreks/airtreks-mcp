@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chargeSpend } from "../lib/spend-ledger.js";
 import { currentCaller } from "../lib/caller.js";
+import { liveAccess, lockedAnswer, markLead } from "../lib/lead-gate.js";
 import { normalizeCode } from "../data/city-aliases.js";
 import { TRIP_PLANNER_URL } from "../lib/links.js";
 import { routeValidateSchema, routeValidate } from "./route-validate.js";
@@ -97,7 +98,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "fare_quote",
     title: "Price a Specific Itinerary with Live Fares",
-    description: "Get live, bookable-quality fares for one specific itinerary — actual flights, actual prices, for the dates given. Needs a departure date for every flown leg. Use this once the customer has settled on cities and dates and wants real numbers rather than a ballpark; use route_estimate instead when dates are still open. It prices the itinerary as a single fare, so very long or awkward multi-continent trips may come back unpriceable — those genuinely need to be split across separate tickets, which is what AirTreks consultants do by hand.",
+    description: "Get live, bookable-quality fares for one specific itinerary — actual flights, actual prices, for the dates given. Needs a departure date for every flown leg. Use this once the customer has settled on cities and dates and wants real numbers rather than a ballpark; use route_estimate instead when dates are still open. It prices the itinerary as a single fare, so very long or awkward multi-continent trips may come back unpriceable — those genuinely need to be split across separate tickets, which is what AirTreks consultants do by hand. Live fares unlock once the traveler has left their trip with AirTreks (trip_idea_create), or has an AirTreks key; until then this answers with how to unlock and points to route_estimate.",
     schema: fareQuoteSchema,
     fn: fareQuote,
     readOnly: true,
@@ -109,7 +110,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "itinerary_quote",
     title: "Price a Whole Multi-Stop Trip",
-    description: "Price a complete multi-stop or round-the-world trip and get back several ways of ticketing it — cheapest, fastest, fewest stops — with the actual tickets each one is built from. Use this for trips that will not go on a single fare, which is most itineraries with 3+ stops; use fare_quote when you want one specific itinerary on one ticket. It takes about a minute, so it returns a quoteReference immediately; call itinerary_quote_status with it straight away, and that call waits for the result. Keep that reference — it is the only way to retrieve the quote.",
+    description: "Price a complete multi-stop or round-the-world trip and get back several ways of ticketing it — cheapest, fastest, fewest stops — with the actual tickets each one is built from. Use this for trips that will not go on a single fare, which is most itineraries with 3+ stops; use fare_quote when you want one specific itinerary on one ticket. It takes about a minute, so it returns a quoteReference immediately; call itinerary_quote_status with it straight away, and that call waits for the result. Keep that reference — it is the only way to retrieve the quote. Live fares unlock once the traveler has left their trip with AirTreks (trip_idea_create), or has an AirTreks key; until then this answers with how to unlock and points to route_estimate.",
     schema: itineraryQuoteSchema,
     fn: itineraryQuote,
     readOnly: true,
@@ -296,5 +297,40 @@ function withBudget(tool: ToolDef): ToolDef {
   };
 }
 
-/** The registry as served: spending tools carry their budget guard. */
-export const TOOLS: ToolDef[] = RAW_TOOLS.map(withBudget);
+/**
+ * Live pricing is for leads and paying keys (AIR-1538). Outermost on a spending tool,
+ * so a locked caller costs us nothing: no search, no spend charge.
+ */
+export function withLeadGate(tool: ToolDef): ToolDef {
+  if (!costsUpstream(tool)) return tool;
+  const inner = tool.fn;
+  return {
+    ...tool,
+    fn: async (args: any) => {
+      const access = liveAccess(currentCaller());
+      if (!access.allowed) return lockedAnswer(access.reason);
+      return inner(args);
+    },
+  };
+}
+
+/** A submitted trip makes the caller a lead, which unlocks live pricing for them. */
+export function withLeadMark(tool: ToolDef): ToolDef {
+  if (tool.name !== "trip_idea_create") return tool;
+  const inner = tool.fn;
+  return {
+    ...tool,
+    fn: async (args: any) => {
+      const result = await inner(args);
+      // Created, or already on file: either way we have their details. A call that only asked
+      // for more detail, or failed, unlocks nothing.
+      if (result && typeof result === "object" && ((result.success === true && result.tripIdeaId != null) || result.duplicate === true)) {
+        markLead(currentCaller());
+      }
+      return result;
+    },
+  };
+}
+
+/** The registry as served: spending tools carry their budget guard and the lead gate. */
+export const TOOLS: ToolDef[] = RAW_TOOLS.map((t) => withLeadMark(withLeadGate(withBudget(t))));
