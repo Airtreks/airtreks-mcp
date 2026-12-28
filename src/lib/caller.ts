@@ -52,7 +52,7 @@ export function callerSpendLimit(key: string): number {
     const rec = lookupKey(key);
     if (rec?.tier === "internal") return num(process.env.CALLER_SPEND_INTERNAL, 100000);
     if (rec?.tier === "free") {
-      // A self-serve key falls back to the no-key allowance once its free week is over.
+      // A self-serve key falls back to the no-key allowance once its free day is over.
       return trialEnded(rec) ? num(process.env.CALLER_SPEND_ANON, 50) : num(process.env.CALLER_SPEND_FREE, 300);
     }
   }

@@ -37,7 +37,7 @@ let n = 0;
 const newKey = () => registerSelfServeKey(`lead${++n}@example.com`, "Lead")!;
 const SESSION = () => `sess:s${++n}`;
 
-/** Make a self-serve key's free week end, by editing the file the key store re-reads. */
+/** Make a self-serve key's free day end, by editing the file the key store re-reads. */
 function endTrial(key: string) {
   const path = join(DIR, "api-keys.json");
   const store = JSON.parse(readFileSync(path, "utf8"));
@@ -111,13 +111,13 @@ test("a shared AI-platform pool is never unlocked by one person's trip", () => {
   assert.equal(gate.liveAccess("platform:anthropic").allowed, false);
 });
 
-test("an email key in its free week can use live pricing", () => {
+test("an email key in its free day can use live pricing", () => {
   gate._resetLeadGateForTests();
   const k = newKey();
-  assert.deepEqual(gate.liveAccess(k.key), { allowed: true, via: "free week" });
+  assert.deepEqual(gate.liveAccess(k.key), { allowed: true, via: "free day" });
 });
 
-test("after the free week the key is locked until it pays or submits a trip", async () => {
+test("after the free day the key is locked until it pays or submits a trip", async () => {
   gate._resetLeadGateForTests();
   const k = newKey();
   endTrial(k.key);

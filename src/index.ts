@@ -204,7 +204,7 @@ async function startHttp() {
             freeUntil: created.trialEndsAt,
             usage: "Include header: X-API-Key: " + created.key + ", or add ?key=" + created.key + " to the MCP URL. Keep it private.",
             mcpEndpoint: "https://mcp.airtreks.com/mcp",
-            note: "Free for 7 days, then the no-key limits apply until you buy a plan. Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
+            note: "Free for one day, then the no-key limits apply until you buy a plan. Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
           }));
           return;
         }
@@ -390,7 +390,7 @@ async function startHttp() {
           trackRateLimitHit();
           const upgradeMsg = keyRecord
             ? trialEnded(keyRecord)
-              ? `Your free week has ended, so this key is on the no-key limit of ${rl.limit} requests/day. To get more, call GET https://mcp.airtreks.com/balance with your key, or email partnerships@airtreks.com.`
+              ? `Your free day has ended, so this key is on the no-key limit of ${rl.limit} requests/day. To get more, call GET https://mcp.airtreks.com/balance with your key, or email partnerships@airtreks.com.`
               : `${keyRecord.tier} tier: ${rl.limit} requests/day. Contact partnerships@airtreks.com for higher limits.`
             : `Free tier: ${rl.limit} requests/day. Register for an API key for higher limits: POST https://mcp.airtreks.com/register`;
           res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(rl) });

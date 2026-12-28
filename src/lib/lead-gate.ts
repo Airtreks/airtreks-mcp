@@ -5,7 +5,7 @@
  * (trip_idea_create). Live fares (fare_quote, itinerary_quote) cost us a real
  * search each, so they unlock once the caller is a lead or has paid:
  *
- *   - a key in its free week (an email key: the email is already a contact),
+ *   - a key in its free day (an email key: the email is already a contact),
  *   - a key that holds bought searches,
  *   - a key, or a conversation, that has submitted a trip,
  *   - our own keys, and partner keys we issued by hand.
@@ -83,9 +83,9 @@ export function liveAccess(caller: string | undefined, now: number = Date.now())
     const rec = lookupKey(caller);
     if (rec) {
       if (rec.tier !== "free") return { allowed: true, via: rec.tier };
-      // Keys made by hand before email keys existed have no free week to end.
+      // Keys made by hand before email keys existed have no free day to end.
       if (!rec.trialEndsAt) return { allowed: true, via: "partner" };
-      if (!trialEnded(rec, now)) return { allowed: true, via: "free week" };
+      if (!trialEnded(rec, now)) return { allowed: true, via: "free day" };
       if (balanceOf(caller) > 0) return { allowed: true, via: "paid" };
       if (hasLead(caller, now)) return { allowed: true, via: "lead" };
       return { allowed: false, reason: "trial_ended" };
@@ -102,7 +102,7 @@ export function lockedAnswer(reason: LockReason) {
   if (reason === "trial_ended") {
     return {
       liveAccess: "locked",
-      message: "This key's free week has ended, so live fares are off for it.",
+      message: "This key's free day has ended, so live fares are off for it.",
       tryInstead:
         "route_estimate gives a price range for the same trip and is always available. " +
         submit +
@@ -116,7 +116,7 @@ export function lockedAnswer(reason: LockReason) {
     tryInstead:
       "route_estimate gives a price range for the same trip right now, with no dates needed. " +
       submit +
-      ' Or get a free key with an email (free for 7 days): POST https://mcp.airtreks.com/register with {"email": "you@example.com"}.',
+      ' Or get a free key with an email (free for one day): POST https://mcp.airtreks.com/register with {"email": "you@example.com"}.',
     planYourTrip: TRIP_PLANNER_URL,
   };
 }

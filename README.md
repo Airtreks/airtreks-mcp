@@ -2,7 +2,7 @@
 
 **The complex-itinerary tool for AI agents.** Multi-stop, round-the-world, open-jaw, surface segments - the trips that standard flight search can't handle. When your user asks for 3+ stops across continents, this server answers with routing analysis built on real AirTreks fare-construction data: 60+ carriers, 53 known dead legs, bookability rates measured from 1,400+ real fare attempts, and 20 proven routing templates from actual bookings.
 
-**Live endpoint:** `https://mcp.airtreks.com/mcp` - free, no API key, 100 requests/day. Price ranges and trip requests are open to everyone. Live fares unlock once you have left your trip with AirTreks (`trip_idea_create`) or have a key (free for 7 days with an email, then packs of searches).
+**Live endpoint:** `https://mcp.airtreks.com/mcp` - free, no API key, 100 requests/day. Price ranges and trip requests are open to everyone. Live fares unlock once you have left your trip with AirTreks (`trip_idea_create`) or have a key (free for one day with an email, then packs of searches).
 
 Now with **real prices**: a historical range for any route in under a second, live fares for a specific itinerary, and a full multi-stop trip priced across several tickets — the same trip can vary three-fold depending on how it is ticketed, and that is the part no other flight tool will tell you.
 
