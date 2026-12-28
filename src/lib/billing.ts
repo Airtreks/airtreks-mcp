@@ -8,9 +8,10 @@
  *
  * What this module trusts, and why:
  *   - Only events whose signature checks out against STRIPE_WEBHOOK_SECRET.
- *   - The size of a pack comes from `metadata.searches` on the Payment Link
- *     (Stripe copies link metadata onto each checkout session), so prices and
- *     pack sizes change in Stripe with no code change.
+ *   - The size of a pack comes from `metadata.searches` on the checkout session
+ *     when there is one (set through the API), otherwise from the STRIPE_PACKS
+ *     environment variable, a JSON map of Payment Link id to searches, for
+ *     example {"plink_123":1000}. The dashboard cannot set metadata on a link.
  *   - Which key to credit comes from `client_reference_id`, which is the key's
  *     public id (keyIdOf), never the key itself, so the secret does not end up
  *     in Stripe's logs, receipts or a browser history.
@@ -123,6 +124,20 @@ export interface WebhookResult {
   body: Record<string, unknown>;
 }
 
+/** Searches in the pack that was bought: session metadata first, then the STRIPE_PACKS map by Payment Link id. */
+export function packSearches(session: any, packsEnv: string | undefined = process.env.STRIPE_PACKS): number {
+  const fromMeta = session?.metadata?.searches;
+  if (fromMeta !== undefined && fromMeta !== null && fromMeta !== "") return Number(fromMeta);
+  const link = session?.payment_link;
+  if (typeof link !== "string" || !packsEnv) return NaN;
+  try {
+    const map = JSON.parse(packsEnv);
+    return Object.prototype.hasOwnProperty.call(map, link) ? Number(map[link]) : NaN;
+  } catch {
+    return NaN;
+  }
+}
+
 const CREDIT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
 
 /**
@@ -161,12 +176,13 @@ export function handleStripeWebhook(
   const f = load();
   if (f.events.includes(event.id)) return { status: 200, body: { received: true, duplicate: true } };
 
-  const searches = Number(session.metadata?.searches);
+  const searches = packSearches(session);
   const rec = typeof session.client_reference_id === "string" ? findKeyById(session.client_reference_id) : null;
   if (!rec || !Number.isInteger(searches) || searches < 1 || searches > MAX_PACK_SEARCHES) {
     // Paid but cannot be applied (unknown key, no pack size). Say so in the log so a person can fix it by hand;
     // answer 200 because retrying the same event will not make it work.
-    console.log(JSON.stringify({ evt: "payment_unapplied", event: event.id, haveKey: !!rec, searches: Number.isFinite(searches) ? searches : null }));
+    // The link id is logged so a person can add it to STRIPE_PACKS and credit the buyer by hand.
+    console.log(JSON.stringify({ evt: "payment_unapplied", event: event.id, haveKey: !!rec, searches: Number.isFinite(searches) ? searches : null, paymentLink: typeof session.payment_link === "string" ? session.payment_link : null }));
     f.events.push(event.id);
     writeJson(FILE, { ...f, events: f.events.slice(-MAX_EVENTS_KEPT) });
     return { status: 200, body: { received: true, applied: false } };
