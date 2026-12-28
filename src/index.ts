@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 import { checkRateLimit, peekRateLimit, getRateLimitHeaders } from "./lib/rate-limit.js";
 import { matchPlatform, refreshOpenAIRanges, PLATFORM_SESSION_DAILY_LIMIT } from "./lib/cidr.js";
+import { registerLimitFor } from "./lib/register-limit.js";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
 
@@ -159,7 +160,7 @@ async function startHttp() {
     if (url.pathname === "/register" && req.method === "POST") {
       const regSecret = process.env.REGISTER_SECRET || "";
       const regIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
-      const regRl = checkRateLimit(`register:${regIp}`, 3);
+      const regRl = checkRateLimit(`register:${regIp}`, registerLimitFor(regIp));
       if (!regRl.allowed) {
         res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(regRl) });
         res.end(JSON.stringify({ error: "Too many registration attempts. Try again tomorrow." }));
