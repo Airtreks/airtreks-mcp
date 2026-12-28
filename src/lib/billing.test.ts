@@ -298,3 +298,48 @@ test("the limit message points anonymous callers to a free key and key owners to
   runAsCaller("at_" + "a".repeat(48), () => assert.match(moreAccess("caller"), /partnerships@airtreks\.com|\/balance/));
   runAsCaller("ip:203.0.113.9", () => assert.equal(moreAccess("global"), ""));
 });
+
+// ---------------------------------------------------------------------------
+// Pack size from the Payment Link id (the dashboard cannot set metadata)
+// ---------------------------------------------------------------------------
+
+test("pack size comes from STRIPE_PACKS by payment link id when there is no metadata", () => {
+  const packs = '{"plink_1000":1000,"plink_5000":5000}';
+  assert.equal(billing.packSearches({ payment_link: "plink_5000" }, packs), 5000);
+  assert.equal(billing.packSearches({ payment_link: "plink_unknown" }, packs), NaN);
+  assert.equal(billing.packSearches({}, packs), NaN);
+  assert.equal(billing.packSearches({ payment_link: "plink_1000" }, undefined), NaN);
+  assert.equal(billing.packSearches({ payment_link: "plink_1000" }, "not json"), NaN);
+});
+
+test("metadata wins over the map, and the map cannot be reached through object prototype names", () => {
+  assert.equal(billing.packSearches({ metadata: { searches: "250" }, payment_link: "plink_1000" }, '{"plink_1000":1000}'), 250);
+  assert.equal(billing.packSearches({ payment_link: "constructor" }, "{}"), NaN);
+});
+
+test("a purchase through a mapped payment link is credited", () => {
+  process.env.STRIPE_PACKS = '{"plink_test_A":1000}';
+  try {
+    const { rec, keyId } = newKey();
+    const raw = JSON.stringify({
+      id: "evt_plink1",
+      type: "checkout.session.completed",
+      data: { object: { payment_status: "paid", client_reference_id: keyId, payment_link: "plink_test_A", metadata: {} } },
+    });
+    assert.equal(deliver(raw).body.applied, true);
+    assert.equal(billing.balanceOf(rec.key), 1000);
+  } finally {
+    delete process.env.STRIPE_PACKS;
+  }
+});
+
+test("a purchase through an unmapped payment link is acknowledged, not credited", () => {
+  const { rec, keyId } = newKey();
+  const raw = JSON.stringify({
+    id: "evt_plink2",
+    type: "checkout.session.completed",
+    data: { object: { payment_status: "paid", client_reference_id: keyId, payment_link: "plink_not_mapped" } },
+  });
+  assert.equal(deliver(raw).body.applied, false);
+  assert.equal(billing.balanceOf(rec.key), 0);
+});
