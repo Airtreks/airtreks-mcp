@@ -1,0 +1,63 @@
+/**
+ * The link that proves someone controls an email address before it gets an API key (AIR-1541).
+ *
+ * A token is the address, an optional name and an expiry, signed with KEY_CONFIRM_SECRET, valid
+ * for 15 minutes and good for one use. Same shape as the contact form's confirmation link.
+ * Without a secret of at least 32 characters nothing is issued: verification is never skipped.
+ */
+
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+export const CONFIRM_TTL_MS = 15 * 60 * 1000;
+export const MIN_CONFIRM_SECRET_LENGTH = 32;
+
+export interface ConfirmPayload {
+  email: string;
+  name: string;
+}
+
+export function confirmSecret(): string {
+  const s = process.env.KEY_CONFIRM_SECRET || "";
+  return s.length >= MIN_CONFIRM_SECRET_LENGTH ? s : "";
+}
+
+const b64 = (b: Buffer | string) => Buffer.from(b).toString("base64url");
+const mac = (body: string, secret: string) => createHmac("sha256", secret).update(body).digest();
+
+export function signConfirmToken(email: string, name: string, secret: string, now: number = Date.now()): string {
+  const body = b64(JSON.stringify({ e: email, n: name.slice(0, 100), x: now + CONFIRM_TTL_MS }));
+  return `${body}.${b64(mac(body, secret))}`;
+}
+
+/** Check the signature and the expiry without using the token up. */
+export function verifyConfirmToken(token: unknown, secret: string, now: number = Date.now()): ConfirmPayload | null {
+  if (!secret || typeof token !== "string" || token.length > 1000) return null;
+  const [body, sig, extra] = token.split(".");
+  if (!body || !sig || extra !== undefined) return null;
+  let given: Buffer;
+  try { given = Buffer.from(sig, "base64url"); } catch { return null; }
+  const expected = mac(body, secret);
+  if (given.length !== expected.length || !timingSafeEqual(given, expected)) return null;
+  try {
+    const p = JSON.parse(Buffer.from(body, "base64url").toString("utf8"));
+    if (typeof p.e !== "string" || typeof p.n !== "string" || typeof p.x !== "number" || p.x <= now) return null;
+    return { email: p.e, name: p.n };
+  } catch {
+    return null;
+  }
+}
+
+/** Tokens already used, until they would have expired anyway. Memory only: a restart inside 15 minutes could allow a reuse, which only re-shows the owner's own key. */
+const used = new Map<string, number>();
+
+export function consumeConfirmToken(token: unknown, secret: string, now: number = Date.now()): ConfirmPayload | null {
+  for (const [k, exp] of used) if (exp <= now) used.delete(k);
+  const payload = verifyConfirmToken(token, secret, now);
+  if (!payload) return null;
+  const sig = String(token).split(".")[1];
+  if (used.has(sig)) return null;
+  used.set(sig, now + CONFIRM_TTL_MS);
+  return payload;
+}
+
+export function _resetConfirmForTests() { used.clear(); }

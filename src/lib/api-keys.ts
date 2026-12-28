@@ -111,6 +111,37 @@ export function registerSelfServeKey(email: string, name: string): ApiKey | null
   return key;
 }
 
+/**
+ * A key for an email address whose owner has proved it (clicked the emailed link, AIR-1541).
+ * Proving the inbox is enough to see the address's key again, so an existing enabled email key is
+ * returned as it is: no second key, no second free day, no lost balance. A first key starts the
+ * free day, unless this address already had one (revoked), whose end date is kept so re-registering
+ * cannot restart it. Returns null when the address belongs to a key issued by hand.
+ */
+export function issueVerifiedKey(email: string, name: string): { key: ApiKey; existing: boolean } | null {
+  load();
+  const e = normalizeEmail(email);
+  const mine = store.keys.filter((k) => normalizeEmail(k.email) === e);
+  const live = mine.find((k) => k.enabled && k.tier === "free" && k.trialEndsAt);
+  if (live) return { key: live, existing: true };
+  if (mine.some((k) => k.enabled && k.tier !== "free")) return null;
+  if (mine.some((k) => k.enabled && k.tier === "free" && !k.trialEndsAt)) return null;
+  const earlier = mine.map((k) => k.trialEndsAt).filter((t): t is string => !!t).sort()[0];
+  const key: ApiKey = {
+    key: generateKey(),
+    email: e,
+    name,
+    created: new Date().toISOString(),
+    tier: "free",
+    dailyLimit: SELF_SERVE_DAILY_LIMIT,
+    enabled: true,
+    trialEndsAt: earlier ?? new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString(),
+  };
+  store.keys.push(key);
+  save();
+  return { key, existing: false };
+}
+
 /** Requests a day an internal key may make: ours, so effectively no limit. */
 export const INTERNAL_DAILY_LIMIT = 100000;
 

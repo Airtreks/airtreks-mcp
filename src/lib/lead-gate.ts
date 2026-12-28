@@ -116,7 +116,7 @@ export function lockedAnswer(reason: LockReason) {
     tryInstead:
       "route_estimate gives a price range for the same trip right now, with no dates needed. " +
       submit +
-      ' Or get a free key with an email (free for one day): POST https://mcp.airtreks.com/register with {"email": "you@example.com"}.',
+      ' Or get a free key with a confirmed email (free for one day): POST https://mcp.airtreks.com/register with {"email": "you@example.com"}; we email a link that a person opens to see the key.',
     planYourTrip: TRIP_PLANNER_URL,
   };
 }

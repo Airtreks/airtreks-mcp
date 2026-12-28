@@ -127,7 +127,7 @@ export function buildOpenApiDoc(): object {
     post: {
       operationId: "register",
       summary: "Register for an API key",
-      description: "Get an API key for higher rate limits and the consultant-handoff tool (trip_idea_create).",
+      description: "Get an API key. We email a confirmation link to the address; a person opens it and the key is shown once. The key is free for one day for live fares, then has the no-key limits unless searches are bought.",
       tags: ["auth"],
       security: [],
       requestBody: {
@@ -146,8 +146,11 @@ export function buildOpenApiDoc(): object {
         },
       },
       responses: {
-        "200": { description: "API key issued." },
-        "403": { description: "Registration currently requires a secret — contact partnerships@airtreks.com." },
+        "202": { description: "A confirmation link was emailed. The key is shown once on the page it opens." },
+        "200": { description: "API key issued (partner registration with a secret)." },
+        "429": { description: "Too many attempts from this address, or too many links to this email today." },
+        "503": { description: "Email keys are not open yet." },
+        "403": { description: "A wrong partner secret was sent." },
       },
     },
   };

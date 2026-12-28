@@ -11,6 +11,11 @@ import { fileURLToPath } from "node:url";
 import { checkRateLimit, peekRateLimit, getRateLimitHeaders } from "./lib/rate-limit.js";
 import { matchPlatform, refreshOpenAIRanges, PLATFORM_SESSION_DAILY_LIMIT } from "./lib/cidr.js";
 import { registerLimitFor } from "./lib/register-limit.js";
+import { getMailer } from "./lib/mailer.js";
+import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken } from "./lib/key-confirm.js";
+import { issueVerifiedKey, normalizeEmail } from "./lib/api-keys.js";
+import { confirmPage, keyPage, messagePage, confirmEmail } from "./key-pages.js";
+import { createHash } from "node:crypto";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
 
@@ -171,6 +176,36 @@ async function startHttp() {
     // Parallel REST surface: GET /openapi.json + POST /api/{tool} (AIR-461)
     if (await handleRest(req, res, url)) return;
 
+    // The page the emailed link opens, and the button on it that shows the key (AIR-1541).
+    // Opening the link only shows a button, so a mail scanner that fetches the link cannot use it up.
+    if (url.pathname === "/register/confirm" && (req.method === "GET" || req.method === "POST")) {
+      const page = (status: number, html: string) => {
+        res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+        res.end(html);
+      };
+      const secretForLinks = confirmSecret();
+      if (!secretForLinks) return page(503, messagePage("Not open yet", "Email keys are being set up. Try again later."));
+      if (req.method === "GET") {
+        const token = url.searchParams.get("token") || "";
+        return verifyConfirmToken(token, secretForLinks)
+          ? page(200, confirmPage(token))
+          : page(400, messagePage("This link has expired", "Links work for 15 minutes and once. Register again to get a new one."));
+      }
+      const cIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+      if (!checkRateLimit(`confirm:${cIp}`, 20).allowed) return page(429, messagePage("Too many attempts", "Try again tomorrow."));
+      let raw = "";
+      for await (const chunk of req) {
+        raw += chunk;
+        if (raw.length > 4 * 1024) { req.destroy(); return; }
+      }
+      const payload = consumeConfirmToken(new URLSearchParams(raw).get("token"), secretForLinks);
+      if (!payload) return page(400, messagePage("This link has expired", "Links work for 15 minutes and once. Register again to get a new one."));
+      const issued = issueVerifiedKey(payload.email, payload.name);
+      if (!issued) return page(409, messagePage("This address already has a key", "It was issued by AirTreks directly. Email partnerships@airtreks.com if you need help with it."));
+      console.log(JSON.stringify({ evt: "register_confirmed", existing: issued.existing }));
+      return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing));
+    }
+
     // Register endpoint — get an API key
     if (url.pathname === "/register" && req.method === "POST") {
       const regSecret = process.env.REGISTER_SECRET || "";
@@ -213,22 +248,38 @@ async function startHttp() {
             res.end(JSON.stringify({ error: "That does not look like an email address." }));
             return;
           }
-          const created = registerSelfServeKey(email, (name || "").slice(0, 100));
-          if (!created) {
-            res.writeHead(409, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "That email already has an API key. Email partnerships@airtreks.com if you need it re-sent." }));
+          // The address must be proved before it gets a key (AIR-1541): a signed link is emailed and the key
+          // is shown only on the page it opens. Never skipped: with no mail sender or secret this refuses.
+          const secretForLinks = confirmSecret();
+          if (!secretForLinks || !getMailer().isConfigured()) {
+            res.writeHead(503, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "Email keys are being set up and are not open yet. Try again later, or email partnerships@airtreks.com." }));
             return;
           }
-          console.log(JSON.stringify({ evt: "register", tier: created.tier }));
-          res.writeHead(200, { "Content-Type": "application/json" });
+          const addr = normalizeEmail(email);
+          // Each address may be sent only a few links a day, so this cannot be used to flood someone's inbox.
+          const perEmail = checkRateLimit("confirmmail:" + createHash("sha256").update(addr).digest("hex").slice(0, 24), 3);
+          if (!perEmail.allowed) {
+            res.writeHead(429, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "A link was already sent to that address several times today. Check its inbox and spam folder, or try tomorrow." }));
+            return;
+          }
+          const base = (process.env.PUBLIC_BASE_URL || "https://mcp.airtreks.com").replace(/\/+$/, "");
+          const link = `${base}/register/confirm?token=${signConfirmToken(addr, (name || "").slice(0, 100), secretForLinks)}`;
+          try {
+            await getMailer().send({ to: addr, ...confirmEmail(link) });
+          } catch {
+            res.writeHead(502, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "We could not send the confirmation email just now. Try again in a few minutes." }));
+            return;
+          }
+          console.log(JSON.stringify({ evt: "register_link_sent" }));
+          // The same answer whether or not the address already has a key, so this cannot be used to find out who has one.
+          res.writeHead(202, { "Content-Type": "application/json" });
           res.end(JSON.stringify({
-            apiKey: created.key,
-            tier: created.tier,
-            dailyLimit: created.dailyLimit,
-            freeUntil: created.trialEndsAt,
-            usage: "Include header: X-API-Key: " + created.key + ", or add ?key=" + created.key + " to the MCP URL. Keep it private.",
-            mcpEndpoint: "https://mcp.airtreks.com/mcp",
-            note: "Free for one day, then the no-key limits apply until you buy a plan. Limits are per key, not unlimited. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
+            status: "check_your_email",
+            message: "We emailed a confirmation link to that address. It works for 15 minutes. Open it, press the button, and your key is shown once. A person has to do this step, so give the key to your agent afterwards.",
+            note: "Free for one day, then the no-key limits apply until you buy a plan. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
           }));
           return;
         }
