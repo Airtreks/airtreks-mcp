@@ -516,3 +516,11 @@ test("the terms page covers paid searches, no refunds, and no longer says the se
   assert.match(TERMS_HTML, /one\s+day/);
   assert.ok(!/issue tickets or take payment/.test(TERMS_HTML));
 });
+
+test("buy links never carry the owner's email", () => {
+  const { rec } = newKey();
+  const v = billing.balanceView(rec.key, "https://buy.stripe.com/abc")!;
+  assert.ok(!JSON.stringify(v).includes(encodeURIComponent(rec.email)));
+  assert.ok(!JSON.stringify(v).includes(rec.email));
+  assert.ok(!/prefilled_email/.test(JSON.stringify(v)));
+});

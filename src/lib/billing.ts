@@ -327,7 +327,7 @@ export function balanceView(
   if (!rec) return null;
   const keyId = keyIdOf(rec.key);
   const forKey = (url: string) =>
-    `${url}${url.includes("?") ? "&" : "?"}client_reference_id=${keyId}&prefilled_email=${encodeURIComponent(rec.email)}`;
+    `${url}${url.includes("?") ? "&" : "?"}client_reference_id=${keyId}`;
   const options = links.map((l) => ({ label: l.label, url: forKey(l.url) }));
   const canBuy = options.length > 0 || !!payLink;
   return {
