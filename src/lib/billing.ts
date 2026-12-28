@@ -1,0 +1,207 @@
+/**
+ * Paid searches (AIR-1536).
+ *
+ * A key owner buys searches on a Stripe-hosted page (a Payment Link), so card
+ * data never reaches this server. Stripe then calls POST /stripe/webhook, and
+ * this module adds the searches to that key's balance. The spend ledger uses
+ * the balance only after the key's free daily allowance is gone.
+ *
+ * What this module trusts, and why:
+ *   - Only events whose signature checks out against STRIPE_WEBHOOK_SECRET.
+ *   - The size of a pack comes from `metadata.searches` on the Payment Link
+ *     (Stripe copies link metadata onto each checkout session), so prices and
+ *     pack sizes change in Stripe with no code change.
+ *   - Which key to credit comes from `client_reference_id`, which is the key's
+ *     public id (keyIdOf), never the key itself, so the secret does not end up
+ *     in Stripe's logs, receipts or a browser history.
+ *
+ * No Stripe secret key is used or needed: this only receives events.
+ */
+
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { readJson, writeJson } from "./store.js";
+import { effectiveDailyLimit, listKeys, lookupKey, type ApiKey } from "./api-keys.js";
+
+const FILE = "balances.json";
+
+/** Largest pack one event may add. A typo in Stripe must not mint a million searches. */
+export const MAX_PACK_SEARCHES = 200_000;
+/** Processed Stripe event ids kept to ignore redelivery. Stripe retries for about 3 days. */
+const MAX_EVENTS_KEPT = 2000;
+/** How far a signed timestamp may be from now. Stripe's own libraries use 5 minutes. */
+const SIGNATURE_TOLERANCE_SECONDS = 300;
+
+/** Requests a day a key with a balance may make. High, never unlimited. */
+export const PAID_DAILY_REQUESTS = 5000;
+
+interface BalanceFile {
+  /** Searches left per API key. */
+  balances: Record<string, number>;
+  /** When each key last paid. Used later to decide when a stacked balance may lapse. */
+  lastPaidAt: Record<string, string>;
+  /** Stripe event ids already applied. */
+  events: string[];
+}
+
+function load(): BalanceFile {
+  const f = readJson<Partial<BalanceFile>>(FILE, {});
+  return { balances: f.balances ?? {}, lastPaidAt: f.lastPaidAt ?? {}, events: f.events ?? [] };
+}
+
+/** A public id for a key: safe to put in a payment link, cannot be turned back into the key. */
+export function keyIdOf(key: string): string {
+  return "kid_" + createHash("sha256").update("airtreks-key-id|" + key).digest("hex").slice(0, 20);
+}
+
+function findKeyById(keyId: string): ApiKey | null {
+  if (!/^kid_[0-9a-f]{20}$/.test(keyId)) return null;
+  return listKeys().find((k) => k.enabled && keyIdOf(k.key) === keyId) ?? null;
+}
+
+export function balanceOf(key: string): number {
+  const n = load().balances[key];
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+/** Take `units` from a key's balance. Returns false, and takes nothing, if there is not enough. */
+export function spendBalance(key: string, units: number): boolean {
+  const cost = Math.max(1, Math.trunc(units));
+  const f = load();
+  const have = f.balances[key] ?? 0;
+  if (!Number.isFinite(have) || have < cost) return false;
+  f.balances[key] = have - cost;
+  writeJson(FILE, f);
+  return true;
+}
+
+/** The request limit for a key: a key with paid searches gets the high ceiling, otherwise the tier limit. */
+export function requestLimitFor(rec: ApiKey): number {
+  return balanceOf(rec.key) > 0 ? Math.max(PAID_DAILY_REQUESTS, effectiveDailyLimit(rec)) : effectiveDailyLimit(rec);
+}
+
+// ---------------------------------------------------------------------------
+// Stripe signature
+// ---------------------------------------------------------------------------
+
+/**
+ * Check a `Stripe-Signature` header (`t=<unix>,v1=<hex>[,v1=<hex>]`) against the
+ * raw request body. The signed text is `<t>.<body>` with HMAC-SHA256.
+ */
+export function verifyStripeSignature(
+  rawBody: Buffer,
+  header: string | undefined,
+  secret: string,
+  nowMs: number = Date.now(),
+): boolean {
+  if (!header || !secret) return false;
+  let t = "";
+  const v1: string[] = [];
+  for (const part of header.split(",")) {
+    const i = part.indexOf("=");
+    if (i < 0) continue;
+    const k = part.slice(0, i).trim();
+    const v = part.slice(i + 1).trim();
+    if (k === "t") t = v;
+    else if (k === "v1") v1.push(v);
+  }
+  if (!/^\d{1,12}$/.test(t) || v1.length === 0) return false;
+  if (Math.abs(nowMs / 1000 - Number(t)) > SIGNATURE_TOLERANCE_SECONDS) return false;
+
+  const expected = createHmac("sha256", secret).update(t + ".").update(rawBody).digest();
+  return v1.some((sig) => {
+    if (!/^[0-9a-f]{64}$/i.test(sig)) return false;
+    return timingSafeEqual(expected, Buffer.from(sig, "hex"));
+  });
+}
+
+// ---------------------------------------------------------------------------
+// Webhook
+// ---------------------------------------------------------------------------
+
+export interface WebhookResult {
+  status: number;
+  body: Record<string, unknown>;
+}
+
+const CREDIT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
+
+/**
+ * Handle one webhook delivery. Any verified event gets a 200 so Stripe stops
+ * retrying, including ones we ignore; only a bad signature or a missing secret
+ * is refused. A credit is applied once per Stripe event id.
+ */
+export function handleStripeWebhook(
+  rawBody: Buffer,
+  signatureHeader: string | undefined,
+  secret: string | undefined,
+  nowMs: number = Date.now(),
+): WebhookResult {
+  if (!secret) return { status: 503, body: { error: "Payments are not set up on this server." } };
+  if (!verifyStripeSignature(rawBody, signatureHeader, secret, nowMs)) {
+    return { status: 400, body: { error: "Bad signature." } };
+  }
+
+  let event: any;
+  try {
+    event = JSON.parse(rawBody.toString("utf8"));
+  } catch {
+    return { status: 400, body: { error: "Bad JSON." } };
+  }
+  if (!event || typeof event.id !== "string" || typeof event.type !== "string") {
+    return { status: 400, body: { error: "Not a Stripe event." } };
+  }
+  if (!CREDIT_EVENTS.has(event.type)) return { status: 200, body: { received: true, ignored: event.type } };
+
+  const session = event.data?.object ?? {};
+  if (session.payment_status !== "paid") {
+    // An unpaid session (a delayed bank payment, say) is credited when async_payment_succeeded arrives.
+    return { status: 200, body: { received: true, ignored: "not paid yet" } };
+  }
+
+  const f = load();
+  if (f.events.includes(event.id)) return { status: 200, body: { received: true, duplicate: true } };
+
+  const searches = Number(session.metadata?.searches);
+  const rec = typeof session.client_reference_id === "string" ? findKeyById(session.client_reference_id) : null;
+  if (!rec || !Number.isInteger(searches) || searches < 1 || searches > MAX_PACK_SEARCHES) {
+    // Paid but cannot be applied (unknown key, no pack size). Say so in the log so a person can fix it by hand;
+    // answer 200 because retrying the same event will not make it work.
+    console.log(JSON.stringify({ evt: "payment_unapplied", event: event.id, haveKey: !!rec, searches: Number.isFinite(searches) ? searches : null }));
+    f.events.push(event.id);
+    writeJson(FILE, { ...f, events: f.events.slice(-MAX_EVENTS_KEPT) });
+    return { status: 200, body: { received: true, applied: false } };
+  }
+
+  f.balances[rec.key] = (f.balances[rec.key] ?? 0) + searches;
+  f.lastPaidAt[rec.key] = new Date(nowMs).toISOString();
+  f.events.push(event.id);
+  writeJson(FILE, { ...f, events: f.events.slice(-MAX_EVENTS_KEPT) });
+  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, searches }));
+  return { status: 200, body: { received: true, applied: true } };
+}
+
+// ---------------------------------------------------------------------------
+// What a key owner sees
+// ---------------------------------------------------------------------------
+
+/** A key's balance and how to add to it. `payLink` is set in Railway once a Payment Link exists. */
+export function balanceView(key: string, payLink: string | undefined = process.env.PAY_LINK_URL) {
+  const rec = lookupKey(key);
+  if (!rec) return null;
+  const keyId = keyIdOf(rec.key);
+  return {
+    searches: balanceOf(rec.key),
+    keyId,
+    buy: payLink
+      ? `${payLink}${payLink.includes("?") ? "&" : "?"}client_reference_id=${keyId}&prefilled_email=${encodeURIComponent(rec.email)}`
+      : undefined,
+    note: payLink
+      ? "Open the link to buy searches for this key. They are added within a minute of paying and stay on the key."
+      : "Buying is not open yet. Email partnerships@airtreks.com to add searches to this key.",
+  };
+}
+
+/** Test seam. */
+export function _resetBillingForTests() {
+  writeJson(FILE, { balances: {}, lastPaidAt: {}, events: [] });
+}

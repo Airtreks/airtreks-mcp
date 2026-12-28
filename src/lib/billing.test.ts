@@ -1,0 +1,300 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { createHmac } from "node:crypto";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+process.env.DATA_DIR = mkdtempSync(join(tmpdir(), "billing-"));
+process.env.UPSTREAM_DAILY_BUDGET = "100000";
+
+const { registerSelfServeKey, createInternalKey } = await import("./api-keys.js");
+const billing = await import("./billing.js");
+const { runAsCaller } = await import("./caller.js");
+const { chargeSpend, _resetLedgerForTests } = await import("./spend-ledger.js");
+const { moreAccess } = await import("../tools/registry.js");
+
+const SECRET = "whsec_test_secret_for_unit_tests";
+
+function sign(raw: string, secret = SECRET, t = Math.floor(Date.now() / 1000)) {
+  const sig = createHmac("sha256", secret).update(`${t}.${raw}`).digest("hex");
+  return { header: `t=${t},v1=${sig}`, t };
+}
+
+function paid(eventId: string, keyId: string, searches: unknown, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    id: eventId,
+    type: "checkout.session.completed",
+    data: { object: { payment_status: "paid", client_reference_id: keyId, metadata: { searches: String(searches) }, ...extra } },
+  });
+}
+
+function deliver(raw: string, header?: string, secret: string | undefined = SECRET) {
+  return billing.handleStripeWebhook(Buffer.from(raw), header ?? sign(raw).header, secret);
+}
+
+let n = 0;
+function newKey() {
+  const rec = registerSelfServeKey(`buyer${++n}@example.com`, "Buyer")!;
+  return { rec, keyId: billing.keyIdOf(rec.key) };
+}
+
+// ---------------------------------------------------------------------------
+// Signature
+// ---------------------------------------------------------------------------
+
+test("a correctly signed body verifies", () => {
+  const raw = "{}";
+  assert.equal(billing.verifyStripeSignature(Buffer.from(raw), sign(raw).header, SECRET), true);
+});
+
+test("a body changed after signing does not verify", () => {
+  const { header } = sign('{"a":1}');
+  assert.equal(billing.verifyStripeSignature(Buffer.from('{"a":2}'), header, SECRET), false);
+});
+
+test("a signature made with another secret does not verify", () => {
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), sign("{}", "whsec_other").header, SECRET), false);
+});
+
+test("an old signature does not verify (replay)", () => {
+  const old = Math.floor(Date.now() / 1000) - 3600;
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), sign("{}", SECRET, old).header, SECRET), false);
+});
+
+test("missing, empty and malformed headers do not verify", () => {
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), undefined, SECRET), false);
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), "", SECRET), false);
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), "t=abc,v1=zz", SECRET), false);
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), "garbage", SECRET), false);
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), sign("{}").header, ""), false);
+});
+
+test("any one of several v1 signatures may match (Stripe rolls secrets)", () => {
+  const { header, t } = sign("{}");
+  const wrong = "0".repeat(64);
+  assert.equal(billing.verifyStripeSignature(Buffer.from("{}"), `t=${t},v1=${wrong},${header.split(",")[1]}`, SECRET), true);
+});
+
+// ---------------------------------------------------------------------------
+// Webhook
+// ---------------------------------------------------------------------------
+
+test("with no secret configured the webhook is closed", () => {
+  const raw = paid("evt_nosecret", "kid_x", 100);
+  assert.equal(billing.handleStripeWebhook(Buffer.from(raw), sign(raw).header, undefined).status, 503);
+});
+
+test("a bad signature is refused and credits nothing", () => {
+  const { rec, keyId } = newKey();
+  const raw = paid("evt_badsig", keyId, 1000);
+  const out = billing.handleStripeWebhook(Buffer.from(raw), "t=1,v1=" + "0".repeat(64), SECRET);
+  assert.equal(out.status, 400);
+  assert.equal(billing.balanceOf(rec.key), 0);
+});
+
+test("a paid checkout adds the pack to the key's balance", () => {
+  const { rec, keyId } = newKey();
+  const out = deliver(paid("evt_ok1", keyId, 1000));
+  assert.equal(out.status, 200);
+  assert.equal(out.body.applied, true);
+  assert.equal(billing.balanceOf(rec.key), 1000);
+});
+
+test("the same event delivered twice credits once", () => {
+  const { rec, keyId } = newKey();
+  const raw = paid("evt_twice", keyId, 500);
+  assert.equal(deliver(raw).body.applied, true);
+  const again = deliver(raw);
+  assert.equal(again.status, 200);
+  assert.equal(again.body.duplicate, true);
+  assert.equal(billing.balanceOf(rec.key), 500);
+});
+
+test("two different purchases stack", () => {
+  const { rec, keyId } = newKey();
+  deliver(paid("evt_stack1", keyId, 1000));
+  deliver(paid("evt_stack2", keyId, 5000));
+  assert.equal(billing.balanceOf(rec.key), 6000);
+});
+
+test("an unpaid session credits nothing", () => {
+  const { rec, keyId } = newKey();
+  const out = deliver(paid("evt_unpaid", keyId, 1000, { payment_status: "unpaid" }));
+  assert.equal(out.status, 200);
+  assert.equal(billing.balanceOf(rec.key), 0);
+});
+
+test("a delayed payment that later succeeds is credited then", () => {
+  const { rec, keyId } = newKey();
+  const raw = JSON.stringify({
+    id: "evt_async",
+    type: "checkout.session.async_payment_succeeded",
+    data: { object: { payment_status: "paid", client_reference_id: keyId, metadata: { searches: "250" } } },
+  });
+  assert.equal(deliver(raw).body.applied, true);
+  assert.equal(billing.balanceOf(rec.key), 250);
+});
+
+test("other event types are acknowledged and ignored", () => {
+  const raw = JSON.stringify({ id: "evt_other", type: "customer.created", data: { object: {} } });
+  const out = deliver(raw);
+  assert.equal(out.status, 200);
+  assert.equal(out.body.ignored, "customer.created");
+});
+
+test("an unknown key id is acknowledged but credits no one", () => {
+  const out = deliver(paid("evt_unknown", "kid_" + "a".repeat(20), 100));
+  assert.equal(out.status, 200);
+  assert.equal(out.body.applied, false);
+});
+
+test("a secret key in client_reference_id is not accepted as an id", () => {
+  const { rec } = newKey();
+  const out = deliver(paid("evt_rawkey", rec.key, 100));
+  assert.equal(out.body.applied, false);
+  assert.equal(billing.balanceOf(rec.key), 0);
+});
+
+test("a revoked key is not credited", async () => {
+  const { revokeKey } = await import("./api-keys.js");
+  const { rec, keyId } = newKey();
+  revokeKey(rec.key);
+  assert.equal(deliver(paid("evt_revoked", keyId, 100)).body.applied, false);
+});
+
+test("pack sizes that are missing, zero, negative, fractional or huge are not applied", () => {
+  const { rec, keyId } = newKey();
+  let i = 0;
+  for (const bad of [undefined, 0, -5, 1.5, "abc", billing.MAX_PACK_SEARCHES + 1]) {
+    const out = deliver(paid(`evt_bad${i++}`, keyId, bad));
+    assert.equal(out.body.applied, false, `searches=${String(bad)}`);
+  }
+  assert.equal(billing.balanceOf(rec.key), 0);
+});
+
+test("a malformed body that is correctly signed is a 400, not a crash", () => {
+  const raw = "not json";
+  assert.equal(deliver(raw).status, 400);
+});
+
+// ---------------------------------------------------------------------------
+// Spending the balance
+// ---------------------------------------------------------------------------
+
+test("key ids do not reveal the key and are stable", () => {
+  const { rec, keyId } = newKey();
+  assert.match(keyId, /^kid_[0-9a-f]{20}$/);
+  assert.ok(!keyId.includes(rec.key.slice(3, 15)));
+  assert.equal(billing.keyIdOf(rec.key), keyId);
+});
+
+test("a key with no balance is refused once its free searches are gone", () => {
+  _resetLedgerForTests(0);
+  const { rec } = newKey();
+  runAsCaller(rec.key, () => {
+    for (let i = 0; i < 300; i++) assert.equal(chargeSpend(1).allowed, true);
+    const v = chargeSpend(1);
+    assert.equal(v.allowed, false);
+    assert.equal(v.reason, "caller");
+  });
+});
+
+test("a key with a balance keeps going after its free searches, and the balance goes down", () => {
+  _resetLedgerForTests(0);
+  const { rec, keyId } = newKey();
+  deliver(paid("evt_spend1", keyId, 10));
+  runAsCaller(rec.key, () => {
+    for (let i = 0; i < 300; i++) chargeSpend(1);
+    assert.equal(billing.balanceOf(rec.key), 10, "free searches are used first");
+    for (let i = 0; i < 10; i++) assert.equal(chargeSpend(1).allowed, true, `paid search ${i + 1}`);
+    assert.equal(billing.balanceOf(rec.key), 0);
+    assert.equal(chargeSpend(1).allowed, false, "balance used up");
+  });
+});
+
+test("a refused call does not take purchased searches", () => {
+  _resetLedgerForTests(0);
+  const { rec, keyId } = newKey();
+  deliver(paid("evt_spend2", keyId, 5));
+  runAsCaller(rec.key, () => {
+    for (let i = 0; i < 300; i++) chargeSpend(1);
+    // A 20-search call needs more than the 5 left: refused, balance untouched.
+    assert.equal(chargeSpend(20).allowed, false);
+    assert.equal(billing.balanceOf(rec.key), 5);
+  });
+});
+
+test("a call that straddles the free limit takes only the overflow from the balance", () => {
+  _resetLedgerForTests(0);
+  const { rec, keyId } = newKey();
+  deliver(paid("evt_spend3", keyId, 100));
+  runAsCaller(rec.key, () => {
+    for (let i = 0; i < 295; i++) chargeSpend(1);
+    assert.equal(chargeSpend(10).allowed, true); // 5 free, 5 paid
+    assert.equal(billing.balanceOf(rec.key), 95);
+  });
+});
+
+test("a paid key still has a daily ceiling", () => {
+  _resetLedgerForTests(0);
+  const { rec, keyId } = newKey();
+  deliver(paid("evt_ceiling", keyId, 100000));
+  runAsCaller(rec.key, () => {
+    let allowed = 0;
+    for (let i = 0; i < 6000; i++) if (chargeSpend(1).allowed) allowed++;
+    assert.equal(allowed, 5000, "free allowance and purchased searches together stop at the ceiling");
+  });
+});
+
+test("a key with a balance gets the higher request limit", () => {
+  const { rec, keyId } = newKey();
+  assert.ok(billing.requestLimitFor(rec) <= 300);
+  deliver(paid("evt_reqlimit", keyId, 100));
+  assert.equal(billing.requestLimitFor(rec), billing.PAID_DAILY_REQUESTS);
+});
+
+test("an anonymous caller cannot spend any balance", () => {
+  _resetLedgerForTests(0);
+  runAsCaller("ip:203.0.113.9", () => {
+    for (let i = 0; i < 50; i++) chargeSpend(1);
+    assert.equal(chargeSpend(1).allowed, false);
+  });
+});
+
+test("internal keys are unaffected", () => {
+  _resetLedgerForTests(0);
+  const k = createInternalKey("billing-test");
+  runAsCaller(k.key, () => {
+    for (let i = 0; i < 400; i++) assert.equal(chargeSpend(1).allowed, true);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// What the owner sees
+// ---------------------------------------------------------------------------
+
+test("balanceView returns null for an unknown key", () => {
+  assert.equal(billing.balanceView("at_nope"), null);
+});
+
+test("balanceView carries the key id in the buy link, never the key", () => {
+  const { rec, keyId } = newKey();
+  const v = billing.balanceView(rec.key, "https://buy.stripe.com/test_abc")!;
+  assert.equal(v.searches, 0);
+  assert.ok(v.buy!.startsWith("https://buy.stripe.com/test_abc?client_reference_id=" + keyId));
+  assert.ok(!JSON.stringify(v).includes(rec.key));
+});
+
+test("balanceView says buying is not open when no link is set", () => {
+  const { rec } = newKey();
+  const v = billing.balanceView(rec.key, undefined)!;
+  assert.equal(v.buy, undefined);
+  assert.match(v.note, /partnerships@airtreks\.com/);
+});
+
+test("the limit message points anonymous callers to a free key and key owners to a balance", () => {
+  runAsCaller("ip:203.0.113.9", () => assert.match(moreAccess("caller"), /\/register/));
+  runAsCaller("at_" + "a".repeat(48), () => assert.match(moreAccess("caller"), /partnerships@airtreks\.com|\/balance/));
+  runAsCaller("ip:203.0.113.9", () => assert.equal(moreAccess("global"), ""));
+});

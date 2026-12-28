@@ -16,6 +16,7 @@
 
 import { readJsonState, writeJson } from "./store.js";
 import { currentCaller, callerSpendLimit } from "./caller.js";
+import { balanceOf, spendBalance } from "./billing.js";
 
 const FILE = "spend-ledger.json";
 
@@ -23,6 +24,10 @@ const FILE = "spend-ledger.json";
 const parsedBudget = parseInt(process.env.UPSTREAM_DAILY_BUDGET || "2000", 10);
 // A malformed value must not turn the ceiling off (NaN comparisons are false).
 const DAILY_BUDGET = Number.isFinite(parsedBudget) && parsedBudget >= 0 ? parsedBudget : 2000;
+
+/** Searches a day one paid key may spend, free allowance and purchased searches together. Never unlimited. */
+const parsedPaidCeiling = parseInt(process.env.CALLER_SPEND_PAID || "5000", 10);
+const PAID_DAILY_CEILING = Number.isFinite(parsedPaidCeiling) && parsedPaidCeiling > 0 ? parsedPaidCeiling : 5000;
 
 /** Per-caller spend today, in memory: it resets on deploy, the global ledger does not. */
 let callerDay = "";
@@ -56,6 +61,8 @@ export interface SpendVerdict {
   spent: number;
   budget: number;
   remaining: number;
+  /** Why a refused charge was refused: the whole day's budget, or this one caller's share of it. */
+  reason?: "global" | "caller";
 }
 
 /** Current state without charging anything. */
@@ -84,7 +91,7 @@ export function chargeSpend(units: number): SpendVerdict {
 
   const ledger = load();
   if (ledger.spent >= DAILY_BUDGET) {
-    return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: 0 };
+    return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: 0, reason: "global" };
   }
 
   const cost = Math.max(1, Math.trunc(units));
@@ -92,12 +99,19 @@ export function chargeSpend(units: number): SpendVerdict {
   // One caller cannot use up everyone's day (AIR-1311). Checked before the
   // global charge so a refused caller spends nothing.
   const caller = currentCaller();
+  // Searches taken from a key's purchased balance, once its free daily allowance is used up (AIR-1536).
+  let fromBalance = 0;
   if (caller) {
     if (callerDay !== ledger.day) { callerDay = ledger.day; callerSpent.clear(); }
     const used = callerSpent.get(caller) ?? 0;
     const limit = callerSpendLimit(caller);
     if (limit > 0 && used + cost > limit) {
-      return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: Math.max(0, DAILY_BUDGET - ledger.spent) };
+      const over = Math.min(cost, used + cost - limit);
+      const paid = caller.startsWith("at_") && used + cost <= PAID_DAILY_CEILING && balanceOf(caller) >= over;
+      if (!paid) {
+        return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: Math.max(0, DAILY_BUDGET - ledger.spent), reason: "caller" };
+      }
+      fromBalance = over;
     }
   }
 
@@ -109,6 +123,11 @@ export function chargeSpend(units: number): SpendVerdict {
     // than a refused request. This is the one place in the server where that is
     // the right call — everywhere else degrades to a non-priced answer.
     return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: 0 };
+  }
+
+  // Taken only after the charge above went through, so a refused call never costs purchased searches.
+  if (caller && fromBalance > 0 && !spendBalance(caller, fromBalance)) {
+    return { allowed: false, spent: next.spent, budget: DAILY_BUDGET, remaining: Math.max(0, DAILY_BUDGET - next.spent), reason: "caller" };
   }
 
   if (caller && callerSpent.size < MAX_CALLERS) callerSpent.set(caller, (callerSpent.get(caller) ?? 0) + cost);
