@@ -22,6 +22,7 @@
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readJson, writeJson } from "./store.js";
 import { effectiveDailyLimit, listKeys, lookupKey, type ApiKey } from "./api-keys.js";
+import { payLinks, type PayLink } from "./pay-links.js";
 
 const FILE = "balances.json";
 
@@ -316,19 +317,26 @@ export function getBillingStats() {
 // What a key owner sees
 // ---------------------------------------------------------------------------
 
-/** A key's balance and how to add to it. `payLink` is set in Railway once a Payment Link exists. */
-export function balanceView(key: string, payLink: string | undefined = process.env.PAY_LINK_URL) {
+/** A key's balance and the links to add to it. Each link carries the key's public id, never the key. */
+export function balanceView(
+  key: string,
+  payLink: string | undefined = process.env.PAY_LINK_URL,
+  links: PayLink[] = payLinks(),
+) {
   const rec = lookupKey(key);
   if (!rec) return null;
   const keyId = keyIdOf(rec.key);
+  const forKey = (url: string) =>
+    `${url}${url.includes("?") ? "&" : "?"}client_reference_id=${keyId}&prefilled_email=${encodeURIComponent(rec.email)}`;
+  const options = links.map((l) => ({ label: l.label, url: forKey(l.url) }));
+  const canBuy = options.length > 0 || !!payLink;
   return {
     searches: balanceOf(rec.key),
     keyId,
-    buy: payLink
-      ? `${payLink}${payLink.includes("?") ? "&" : "?"}client_reference_id=${keyId}&prefilled_email=${encodeURIComponent(rec.email)}`
-      : undefined,
-    note: payLink
-      ? "Open the link to buy searches for this key. They are added within a minute of paying and stay on the key."
+    buy: payLink ? forKey(payLink) : undefined,
+    options,
+    note: canBuy
+      ? "Open one of the links to buy searches for this key. They are added within a minute of paying and stay on the key. All sales are final."
       : "Buying is not open yet. Email partnerships@airtreks.com to add searches to this key.",
   };
 }

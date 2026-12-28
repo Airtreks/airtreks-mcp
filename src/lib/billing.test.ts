@@ -288,8 +288,9 @@ test("balanceView carries the key id in the buy link, never the key", () => {
 
 test("balanceView says buying is not open when no link is set", () => {
   const { rec } = newKey();
-  const v = billing.balanceView(rec.key, undefined)!;
+  const v = billing.balanceView(rec.key, undefined, [])!;
   assert.equal(v.buy, undefined);
+  assert.deepEqual(v.options, []);
   assert.match(v.note, /partnerships@airtreks\.com/);
 });
 
@@ -483,4 +484,35 @@ test("billing stats do not count searches held by a revoked key", async () => {
   const stats = billing.getBillingStats();
   assert.equal(stats.outstandingSearches, 100);
   assert.equal(stats.keysWithBalance, 1);
+});
+
+test("balanceView lists every link with the key id and never the key", async () => {
+  const { DEFAULT_PAY_LINKS } = await import("./pay-links.js");
+  const { rec, keyId } = newKey();
+  const v = billing.balanceView(rec.key)!;
+  assert.equal(v.options.length, DEFAULT_PAY_LINKS.length);
+  for (const o of v.options) {
+    assert.match(o.url, /^https:\/\/buy\.stripe\.com\/[A-Za-z0-9]+\?client_reference_id=/);
+    assert.ok(o.url.includes(keyId));
+    assert.ok(o.label.length > 0);
+  }
+  assert.ok(!JSON.stringify(v).includes(rec.key));
+});
+
+test("PAY_LINKS replaces the list only when it is valid Stripe links", async () => {
+  const { payLinks, DEFAULT_PAY_LINKS } = await import("./pay-links.js");
+  assert.deepEqual(payLinks(undefined), DEFAULT_PAY_LINKS);
+  assert.deepEqual(payLinks("not json"), DEFAULT_PAY_LINKS);
+  assert.deepEqual(payLinks("{}"), DEFAULT_PAY_LINKS);
+  assert.deepEqual(payLinks('[{"label":"x","url":"https://evil.example/pay"}]'), DEFAULT_PAY_LINKS, "only buy.stripe.com links");
+  assert.deepEqual(payLinks('[{"label":"x","url":"https://buy.stripe.com/abc"},{"label":"bad","url":"http://buy.stripe.com/abc"}]'), [{ label: "x", url: "https://buy.stripe.com/abc" }]);
+});
+
+test("the terms page covers paid searches, no refunds, and no longer says the service takes no payment", async () => {
+  const { TERMS_HTML } = await import("../terms.js");
+  assert.match(TERMS_HTML, /<h2>Paid searches<\/h2>/);
+  assert.match(TERMS_HTML, /not refundable/);
+  assert.match(TERMS_HTML, /Stripe/);
+  assert.match(TERMS_HTML, /one\s+day/);
+  assert.ok(!/issue tickets or take payment/.test(TERMS_HTML));
 });
