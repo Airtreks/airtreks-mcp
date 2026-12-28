@@ -17,6 +17,8 @@ export interface ApiKey {
   tier: "free" | "pro" | "partner" | "internal";
   dailyLimit: number;
   enabled: boolean;
+  /** Self-serve keys only: the free week ends here (AIR-1535). Absent means no trial. */
+  trialEndsAt?: string;
 }
 
 interface KeyStore {
@@ -53,6 +55,56 @@ export function registerKey(email: string, name: string): ApiKey {
     tier: "free",
     dailyLimit: 100,
     enabled: true,
+  };
+  store.keys.push(key);
+  save();
+  return key;
+}
+
+/** Requests a day a self-serve key may make: more than anonymous (100), still capped (AIR-1535). */
+export const SELF_SERVE_DAILY_LIMIT = 300;
+
+/** Days a self-serve key keeps its higher limits for free. */
+export const TRIAL_DAYS = 7;
+/** Requests a day with no key, and for a key whose free week is over. */
+export const ANON_DAILY_LIMIT = 100;
+
+export function trialEnded(k: Pick<ApiKey, "trialEndsAt">, now: number = Date.now()): boolean {
+  return !!k.trialEndsAt && Date.parse(k.trialEndsAt) <= now;
+}
+
+/** The daily request limit that applies to this key right now. */
+export function effectiveDailyLimit(k: ApiKey, now: number = Date.now()): number {
+  return trialEnded(k, now) ? Math.min(k.dailyLimit, ANON_DAILY_LIMIT) : k.dailyLimit;
+}
+
+export function normalizeEmail(email: string): string {
+  return email.trim().toLowerCase();
+}
+
+export function isPlausibleEmail(email: string): boolean {
+  return email.length <= 254 && /^[^\s@<>"',;]+@[^\s@<>"',;]+\.[a-z]{2,}$/i.test(email);
+}
+
+/**
+ * A key for anyone who gives an email (AIR-1535). The address is not verified,
+ * so this is a gate that collects contact details, not proof of identity. If the
+ * email already has a key this returns null and never reveals the existing key:
+ * the address alone must not be enough to read it.
+ */
+export function registerSelfServeKey(email: string, name: string): ApiKey | null {
+  load();
+  const e = normalizeEmail(email);
+  if (store.keys.some((k) => normalizeEmail(k.email) === e && k.enabled)) return null;
+  const key: ApiKey = {
+    key: generateKey(),
+    email: e,
+    name,
+    created: new Date().toISOString(),
+    tier: "free",
+    dailyLimit: SELF_SERVE_DAILY_LIMIT,
+    enabled: true,
+    trialEndsAt: new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString(),
   };
   store.keys.push(key);
   save();

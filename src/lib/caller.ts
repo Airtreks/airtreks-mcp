@@ -9,6 +9,7 @@
  */
 
 import { AsyncLocalStorage } from "node:async_hooks";
+import { lookupKey, trialEnded } from "./api-keys.js";
 
 /**
  * What usage tracking (usage.ts, AIR-1401) knows about the request. Hashes only:
@@ -47,7 +48,15 @@ const num = (v: string | undefined, d: number) => {
  * many people, so they get the most room; a single conversation or IP the least.
  */
 export function callerSpendLimit(key: string): number {
+  if (key.startsWith("at_")) {
+    const rec = lookupKey(key);
+    if (rec?.tier === "internal") return num(process.env.CALLER_SPEND_INTERNAL, 100000);
+    if (rec?.tier === "free") {
+      // A self-serve key falls back to the no-key allowance once its free week is over.
+      return trialEnded(rec) ? num(process.env.CALLER_SPEND_ANON, 50) : num(process.env.CALLER_SPEND_FREE, 300);
+    }
+  }
   if (key.startsWith("platform:")) return num(process.env.CALLER_SPEND_PLATFORM, 1000);
-  if (key.startsWith("ip:") || key.startsWith("sess:")) return num(process.env.CALLER_SPEND_ANON, 150);
+  if (key.startsWith("ip:") || key.startsWith("sess:")) return num(process.env.CALLER_SPEND_ANON, 50);
   return num(process.env.CALLER_SPEND_KEYED, 500);
 }
