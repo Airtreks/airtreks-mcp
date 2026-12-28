@@ -390,3 +390,31 @@ test("the questions field says to leave it out on the first call", async () => {
   assert.match(tripIdeaCreateSchema.questionsAnswers.description!, /Leave it out on the first call/);
   assert.match(tripIdeaCreateSchema.questionsAnswers.description!, /Date flexibility/);
 });
+
+// AIR-1541: the booking system shows some lead text as HTML, so angle brackets never reach it.
+test("angle brackets in name, phone, notes, context, preferences and source are neutralized before they reach the backend", async () => {
+  const { result, sent } = await submitCapturing(
+    {
+      name: "Pat <b>Bold</b>",
+      phone: "555 <i>0100</i>",
+      notes: "see <a href=\"https://example.com/x\">this</a> and <script>x</script>",
+      agentContext: "ctx <s>strike</s>",
+      preferences: ["<mark>pref</mark>"],
+      source: "<b>src</b>",
+      sourceDetail: "<em>detail</em>",
+    },
+    "markup1@example.com",
+  );
+  assert.equal(result.success, true);
+  const everything = JSON.stringify(sent);
+  assert.ok(!/[<>]/.test(everything), "no angle bracket reaches the backend: " + everything.slice(0, 200));
+  assert.equal(sent.source, "\u2039b\u203asrc\u2039/b\u203a");
+  assert.match(sent.notes, /\u2039a href=/);
+});
+
+test("ordinary text is unchanged: names with apostrophes and accents, and notes with plain punctuation", async () => {
+  const { sent } = await submitCapturing({ name: "Siobh\u00e1n O'Brien-Smith", notes: "Flexible, 2 bags & a stopover (Lisbon) - budget about $3,000" }, "plain1@example.com");
+  assert.equal(sent.firstName, "Siobh\u00e1n");
+  assert.equal(sent.lastName, "O'Brien-Smith");
+  assert.match(sent.notes, /Flexible, 2 bags & a stopover \(Lisbon\) - budget about \$3,000/);
+});

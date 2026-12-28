@@ -46,7 +46,7 @@ const ATTRIBUTION_MAX_LENGTH = 100;
 
 function cleanAttribution(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
-  const cleaned = value.trim().slice(0, ATTRIBUTION_MAX_LENGTH).trim();
+  const cleaned = neutralizeMarkup(value.trim().slice(0, ATTRIBUTION_MAX_LENGTH)).trim();
   if (!cleaned || ATTRIBUTION_PLACEHOLDERS.has(cleaned.toLowerCase())) return undefined;
   return cleaned;
 }
@@ -57,8 +57,15 @@ const STRICT_EMAIL = /^[^\s@,;<>()"'\\]+@[^\s@,;<>()"'\\]+\.[^\s@,;<>()"'\\]+$/;
 
 // Free text becomes lines in the consultant notes. Flattening newlines and other
 // control characters keeps a caller from forging lines like "--- MCP Agent Lead ---".
+// Angle brackets become single guillemets: the booking system shows some lead text
+// as HTML (bold and links survive its sanitizer in the activity log), and no name,
+// phone or note needs a real "<" or ">" (AIR-1541).
+function neutralizeMarkup(value: string): string {
+  return value.replace(/</g, "\u2039").replace(/>/g, "\u203a");
+}
+
 function flatten(value: string | undefined): string | undefined {
-  return value?.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ").trim();
+  return value === undefined ? undefined : neutralizeMarkup(value.replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")).trim();
 }
 
 export async function tripIdeaCreate(args: {
