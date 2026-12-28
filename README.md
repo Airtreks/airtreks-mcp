@@ -34,7 +34,7 @@ Add to `.cursor/mcp.json` (or Cursor Settings → MCP → Add new server):
 
 No API key is needed for price ranges, route planning or the consultant handoff.
 Live fares (`fare_quote`, `itinerary_quote`) unlock once you have left a trip with
-`trip_idea_create`, or have a key: free for one day with your email (`POST /register`),
+`trip_idea_create`, or have a key: free for one day with a confirmed email (`POST /register` emails a link; a person opens it and the key is shown once),
 then packs or plans of searches (`GET /balance` with your key lists the links).
 A key also raises your daily limit. Append it to the URL if your client
 cannot send custom headers, as claude.ai connectors cannot:
@@ -180,7 +180,7 @@ Full OpenAPI 3.1 spec: [`https://mcp.airtreks.com/openapi.json`](https://mcp.air
 | `/api/{tool}` | REST twin of each tool (POST, JSON body) |
 | `/openapi.json` | OpenAPI 3.1 spec for the REST surface |
 | `/health` | Health check |
-| `/register` | Get an API key for a higher rate limit (POST) |
+| `/register` | Get an API key: POST your email, open the link we send, and the key is shown once. Free for one day (POST) |
 | `/privacy` | Privacy policy |
 | `/favicon.ico`, `/favicon.svg` | AirTreks mark — the icon AI directories show for this server |
 | `/` | Server info |

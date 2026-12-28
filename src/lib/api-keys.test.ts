@@ -107,3 +107,36 @@ test("keys without a trial date never expire: partner and internal keys are unaf
   assert.equal(partner.trialEndsAt, undefined);
   assert.equal(effectiveDailyLimit(partner, Date.now() + 365 * 86400000), partner.dailyLimit);
 });
+
+// ---------------------------------------------------------------------------
+// Verified email keys (AIR-1541)
+// ---------------------------------------------------------------------------
+
+test("a verified address gets a free-day key, and confirming again shows the same key", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  const first = issueVerifiedKey("Verified1@Example.com", "Vee")!;
+  assert.equal(first.existing, false);
+  assert.equal(first.key.email, "verified1@example.com");
+  assert.equal(first.key.tier, "free");
+  assert.equal(first.key.dailyLimit, SELF_SERVE_DAILY_LIMIT);
+  assert.ok(first.key.trialEndsAt);
+  const again = issueVerifiedKey("verified1@example.com", "Vee")!;
+  assert.equal(again.existing, true);
+  assert.equal(again.key.key, first.key.key, "no second key, no second free day");
+});
+
+test("re-registering after a revoke does not restart the free day", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  const first = issueVerifiedKey("verified2@example.com", "")!;
+  revokeKey(first.key.key);
+  const second = issueVerifiedKey("verified2@example.com", "")!;
+  assert.equal(second.existing, false);
+  assert.notEqual(second.key.key, first.key.key);
+  assert.equal(second.key.trialEndsAt, first.key.trialEndsAt, "the original free day end is kept");
+});
+
+test("an address that holds a key issued by hand is not given a second one", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  registerKey("hand-issued@example.com", "Partner");
+  assert.equal(issueVerifiedKey("hand-issued@example.com", ""), null);
+});

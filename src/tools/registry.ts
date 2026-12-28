@@ -265,7 +265,7 @@ export function moreAccess(reason?: "global" | "caller"): string {
       ? " To keep going today, buy searches for this key: call GET https://mcp.airtreks.com/balance with your key, which returns your link."
       : " To keep going today, email partnerships@airtreks.com and ask to add searches to this key.";
   }
-  return " For a higher daily limit, get a free key with your email (free for one day): POST https://mcp.airtreks.com/register with {\"email\": \"you@example.com\"}.";
+  return " For a higher daily limit, get a free key with a confirmed email (free for one day): POST https://mcp.airtreks.com/register with {\"email\": \"you@example.com\"}; we email a link that a person opens to see the key.";
 }
 
 /**
