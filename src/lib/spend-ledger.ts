@@ -17,6 +17,7 @@
 import { readJsonState, writeJson } from "./store.js";
 import { currentCaller, callerSpendLimit } from "./caller.js";
 import { balanceOf, spendBalance } from "./billing.js";
+import { lookupKey, trialEnded } from "./api-keys.js";
 
 const FILE = "spend-ledger.json";
 
@@ -28,6 +29,23 @@ const DAILY_BUDGET = Number.isFinite(parsedBudget) && parsedBudget >= 0 ? parsed
 /** Searches a day one paid key may spend, free allowance and purchased searches together. Never unlimited. */
 const parsedPaidCeiling = parseInt(process.env.CALLER_SPEND_PAID || "5000", 10);
 const PAID_DAILY_CEILING = Number.isFinite(parsedPaidCeiling) && parsedPaidCeiling > 0 ? parsedPaidCeiling : 5000;
+
+/**
+ * Searches a day that ALL free-day keys together may spend. One person can register several email
+ * keys, and each is allowed its own share, so without a shared ceiling a handful of free keys could
+ * use up the whole day's budget for paying customers (AIR-1541). In memory, like the per-caller counts.
+ */
+const parsedTrialPool = parseInt(process.env.TRIAL_POOL_DAILY || "600", 10);
+export const TRIAL_POOL_DAILY = Number.isFinite(parsedTrialPool) && parsedTrialPool >= 0 ? parsedTrialPool : 600;
+let trialDay = "";
+let trialSpent = 0;
+
+function isTrialCaller(caller: string | undefined): boolean {
+  if (!caller || !caller.startsWith("at_")) return false;
+  const rec = lookupKey(caller);
+  // A key holding bought searches has paid, so the shared free-key ceiling does not apply to it.
+  return !!rec && rec.tier === "free" && !!rec.trialEndsAt && !trialEnded(rec) && balanceOf(caller) === 0;
+}
 
 /** Per-caller spend today, in memory: it resets on deploy, the global ledger does not. */
 let callerDay = "";
@@ -115,6 +133,15 @@ export function chargeSpend(units: number): SpendVerdict {
     }
   }
 
+  // Free-day keys share one ceiling. Checked before the global charge so a refused call spends nothing.
+  const trialCaller = isTrialCaller(caller);
+  if (trialCaller) {
+    if (trialDay !== ledger.day) { trialDay = ledger.day; trialSpent = 0; }
+    if (trialSpent + cost > TRIAL_POOL_DAILY) {
+      return { allowed: false, spent: ledger.spent, budget: DAILY_BUDGET, remaining: Math.max(0, DAILY_BUDGET - ledger.spent), reason: "caller" };
+    }
+  }
+
   const next = { day: ledger.day, spent: ledger.spent + cost };
   try {
     writeJson(FILE, next);
@@ -130,6 +157,8 @@ export function chargeSpend(units: number): SpendVerdict {
     return { allowed: false, spent: next.spent, budget: DAILY_BUDGET, remaining: Math.max(0, DAILY_BUDGET - next.spent), reason: "caller" };
   }
 
+  if (trialCaller) trialSpent += cost;
+
   if (caller && callerSpent.size < MAX_CALLERS) callerSpent.set(caller, (callerSpent.get(caller) ?? 0) + cost);
 
   return {
@@ -143,5 +172,7 @@ export function chargeSpend(units: number): SpendVerdict {
 /** Test seam. */
 export function _resetLedgerForTests(spent = 0): void {
   callerSpent.clear();
+  trialSpent = 0;
+  trialDay = "";
   writeJson(FILE, { day: today(), spent });
 }

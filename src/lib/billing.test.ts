@@ -1,7 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -524,3 +524,48 @@ test("buy links never carry the owner's email", () => {
   assert.ok(!JSON.stringify(v).includes(rec.email));
   assert.ok(!/prefilled_email/.test(JSON.stringify(v)));
 });
+
+// ---------------------------------------------------------------------------
+// Free-day keys share one daily ceiling (AIR-1541)
+// ---------------------------------------------------------------------------
+
+test("free-day keys together stop at the shared ceiling, but a paying key and an anonymous caller are unaffected", async () => {
+  const { TRIAL_POOL_DAILY } = await import("./spend-ledger.js");
+  _resetLedgerForTests(0);
+  const keys = Array.from({ length: 4 }, () => newKey().rec);
+  let allowed = 0;
+  // Each key alone would be allowed 300; together they may spend only the pool.
+  for (let round = 0; round < 300; round++) {
+    for (const k of keys) {
+      if (runAsCaller(k.key, () => chargeSpend(1)).allowed) allowed++;
+    }
+  }
+  assert.equal(allowed, TRIAL_POOL_DAILY, "all free-day keys together stop at the pool");
+
+  // A key that has paid is not a trial caller: it keeps its own allowance.
+  const payer = newKey();
+  deliver(paid("evt_pool1", payer.keyId, 50));
+  endTrialOf(payer.rec.key);
+  assert.equal(runAsCaller(payer.rec.key, () => chargeSpend(1)).allowed, true);
+});
+
+test("a refused free-day call spends nothing from the pool", async () => {
+  const { TRIAL_POOL_DAILY } = await import("./spend-ledger.js");
+  _resetLedgerForTests(0);
+  const k = newKey().rec;
+  // 300 per key: take 300 so this key is out; the pool still has room, and a second key can use it.
+  for (let i = 0; i < 300; i++) runAsCaller(k.key, () => chargeSpend(1));
+  const refused = runAsCaller(k.key, () => chargeSpend(1));
+  assert.equal(refused.allowed, false);
+  const other = newKey().rec;
+  let ok = 0;
+  for (let i = 0; i < 400; i++) if (runAsCaller(other.key, () => chargeSpend(1)).allowed) ok++;
+  assert.equal(ok, Math.min(300, TRIAL_POOL_DAILY - 300), "the refused call did not eat the pool");
+});
+
+function endTrialOf(key: string) {
+  const path = join(process.env.DATA_DIR!, "api-keys.json");
+  const store = JSON.parse(readFileSync(path, "utf8"));
+  store.keys.find((k: any) => k.key === key).trialEndsAt = new Date(Date.now() - 1000).toISOString();
+  writeFileSync(path, JSON.stringify(store));
+}

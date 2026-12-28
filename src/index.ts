@@ -86,6 +86,8 @@ async function startHttp() {
   const PORT = parseInt(process.env.PORT || "3000", 10);
 
   // Session store: sessionId -> { transport, server, lastUsed, hasApiKey }
+  /** Open MCP conversations at once. Idle ones are dropped after 10 minutes. */
+  const MAX_OPEN_SESSIONS = parseInt(process.env.MAX_OPEN_SESSIONS || "2000", 10);
   const sessions = new Map<string, { transport: StreamableHTTPServerTransport; server: McpServer; lastUsed: number; hasApiKey: boolean; client?: string }>();
 
   // Clean up stale sessions every 5 minutes
@@ -157,7 +159,7 @@ async function startHttp() {
     if (url.pathname === "/register" && req.method === "POST") {
       const regSecret = process.env.REGISTER_SECRET || "";
       const regIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
-      const regRl = checkRateLimit(`register:${regIp}`, 10);
+      const regRl = checkRateLimit(`register:${regIp}`, 3);
       if (!regRl.allowed) {
         res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(regRl) });
         res.end(JSON.stringify({ error: "Too many registration attempts. Try again tomorrow." }));
@@ -434,6 +436,12 @@ async function startHttp() {
         // claude.ai connectors can only pass it in the URL.
         const sessionKey = apiKeyFromRequest(req.headers as Record<string, unknown>, url);
         const hasKey = !!(sessionKey && lookupKey(sessionKey));
+        // A flood of new conversations from many addresses must not fill memory.
+        if (sessions.size >= MAX_OPEN_SESSIONS) {
+          res.writeHead(503, { "Content-Type": "application/json", "Retry-After": "60" });
+          res.end(JSON.stringify({ error: "The server is busy. Try again in a minute." }));
+          return;
+        }
         const { sid, transport, server: mcpServer } = createSession(hasKey);
         await mcpServer.connect(transport);
         // The session id is minted here, so hash it now: this first request carries no header yet.
