@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { chargeSpend } from "../lib/spend-ledger.js";
+import { currentCaller } from "../lib/caller.js";
 import { normalizeCode } from "../data/city-aliases.js";
 import { TRIP_PLANNER_URL } from "../lib/links.js";
 import { routeValidateSchema, routeValidate } from "./route-validate.js";
@@ -250,6 +251,22 @@ export function upstreamCostOf(tool: ToolDef, args: unknown): number {
 }
 
 /**
+ * How a caller who hit their own daily share gets more (AIR-1536). Said only for
+ * the per-caller limit: when the whole day's budget is gone, nothing a caller
+ * does will help, so it says nothing.
+ */
+export function moreAccess(reason?: "global" | "caller"): string {
+  if (reason !== "caller") return "";
+  const caller = currentCaller() ?? "";
+  if (caller.startsWith("at_")) {
+    return process.env.PAY_LINK_URL
+      ? " To keep going today, buy searches for this key: call GET https://mcp.airtreks.com/balance with your key, which returns your link."
+      : " To keep going today, email partnerships@airtreks.com and ask to add searches to this key.";
+  }
+  return " For a higher daily limit, get a free key with your email (free for 7 days): POST https://mcp.airtreks.com/register with {\"email\": \"you@example.com\"}.";
+}
+
+/**
  * Wrap a spending tool so it cannot run once the day's upstream budget is gone.
  *
  * Applied here rather than per-transport because both the MCP path (index.ts
@@ -268,7 +285,7 @@ function withBudget(tool: ToolDef): ToolDef {
         // Not an error: the agent should fall back, not retry. Say what to do.
         return {
           message:
-            "Live fare pricing has reached its limit for today. It resets at midnight UTC.",
+            "Live fare pricing has reached its limit for today. It resets at midnight UTC." + moreAccess(verdict.reason),
           tryInstead:
             "route_estimate gives a price range for the same cities from AirTreks fare history, needs no dates, and is always available.",
           planYourTrip: TRIP_PLANNER_URL,

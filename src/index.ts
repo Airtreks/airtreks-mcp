@@ -18,7 +18,8 @@ const PKG_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version || "0.0.0";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } from "./lib/stats.js";
-import { lookupKey, registerKey, registerSelfServeKey, effectiveDailyLimit, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
+import { handleStripeWebhook, balanceView, requestLimitFor } from "./lib/billing.js";
+import { lookupKey, registerKey, registerSelfServeKey, trialEnded, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
 import { runAsCaller, type CallerContext } from "./lib/caller.js";
 import { callerGroup, hashId, recordToolCall, sanitizeClient, clientFromUserAgent } from "./lib/usage.js";
@@ -225,6 +226,34 @@ async function startHttp() {
     }
 
     // Key management (admin)
+    // Stripe tells us a payment went through (AIR-1536). Verified against the raw bytes, so read them as a Buffer.
+    if (url.pathname === "/stripe/webhook" && req.method === "POST") {
+      const chunks: Buffer[] = [];
+      let size = 0;
+      for await (const chunk of req) {
+        size += chunk.length;
+        if (size > 256 * 1024) {
+          res.writeHead(413, { "Content-Type": "application/json" });
+          res.end(JSON.stringify({ error: "Request body too large." }));
+          req.destroy();
+          return;
+        }
+        chunks.push(Buffer.from(chunk));
+      }
+      const out = handleStripeWebhook(Buffer.concat(chunks), req.headers["stripe-signature"] as string | undefined, process.env.STRIPE_WEBHOOK_SECRET);
+      res.writeHead(out.status, { "Content-Type": "application/json" });
+      res.end(JSON.stringify(out.body));
+      return;
+    }
+
+    // A key owner's balance and how to add to it.
+    if (url.pathname === "/balance" && req.method === "GET") {
+      const view = balanceView(apiKeyFromRequest(req.headers as Record<string, unknown>, url));
+      res.writeHead(view ? 200 : 401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
+      res.end(JSON.stringify(view ?? { error: "Send your API key in the X-API-Key header." }));
+      return;
+    }
+
     if (url.pathname === "/keys") {
       const secret = process.env.STATS_SECRET || "";
       const provided = url.searchParams.get("key") || req.headers["x-stats-key"] as string || "";
@@ -325,7 +354,7 @@ async function startHttp() {
         // anonymous traffic uses IP-based 100/day
         const platform = keyRecord ? null : matchPlatform(ip);
         const bucketKey = keyRecord ? keyRecord.key : platform ? `platform:${platform.name}` : `ip:${ip}`;
-        const dailyLimit = keyRecord ? effectiveDailyLimit(keyRecord) : platform ? platform.dailyLimit : 100;
+        const dailyLimit = keyRecord ? requestLimitFor(keyRecord) : platform ? platform.dailyLimit : 100;
         const hdrSession = req.headers["mcp-session-id"] as string | undefined;
         callerKey = platform && hdrSession ? `sess:${hdrSession}` : bucketKey;
         usageCtx = {
@@ -360,7 +389,9 @@ async function startHttp() {
         if (!rl.allowed) {
           trackRateLimitHit();
           const upgradeMsg = keyRecord
-            ? `${keyRecord.tier} tier: ${rl.limit} requests/day. Contact partnerships@airtreks.com for higher limits.`
+            ? trialEnded(keyRecord)
+              ? `Your free week has ended, so this key is on the no-key limit of ${rl.limit} requests/day. To get more, call GET https://mcp.airtreks.com/balance with your key, or email partnerships@airtreks.com.`
+              : `${keyRecord.tier} tier: ${rl.limit} requests/day. Contact partnerships@airtreks.com for higher limits.`
             : `Free tier: ${rl.limit} requests/day. Register for an API key for higher limits: POST https://mcp.airtreks.com/register`;
           res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(rl) });
           res.end(JSON.stringify({
