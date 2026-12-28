@@ -32,8 +32,11 @@ Add to `.cursor/mcp.json` (or Cursor Settings → MCP → Add new server):
 }
 ```
 
-No API key is needed for any tool, the consultant handoff included. A key is
-optional and only raises your daily limit; append it to the URL if your client
+No API key is needed for price ranges, route planning or the consultant handoff.
+Live fares (`fare_quote`, `itinerary_quote`) unlock once you have left a trip with
+`trip_idea_create`, or have a key: free for one day with your email (`POST /register`),
+then packs or plans of searches (`GET /balance` with your key lists the links).
+A key also raises your daily limit. Append it to the URL if your client
 cannot send custom headers, as claude.ai connectors cannot:
 
 ```
@@ -107,7 +110,9 @@ That is a range from past AirTreks bookings, not a quote. For a real number, `tr
 
 ## Tools
 
-All tools are free and need no API key — 100 requests/day per IP.
+Price ranges, route planning and the consultant handoff are free and need no API key — 100 requests/day per IP. Live fares unlock with a submitted trip or a key (see above).
+
+Running this package locally (npx or stdio)? Live fares are served by the hosted API, so set `AIRTREKS_API_KEY` to your key, or they will come back locked.
 
 ### Routing
 
@@ -164,7 +169,7 @@ Full OpenAPI 3.1 spec: [`https://mcp.airtreks.com/openapi.json`](https://mcp.air
 
 ## Rate limits
 
-- **Free:** 100 requests/day per IP, no key needed — every tool, `trip_idea_create` included
+- **Free:** 100 requests/day per IP, no key needed — every tool except live fares (`fare_quote`, `itinerary_quote`), `trip_idea_create` included
 - **Registered:** higher limits with an API key (`X-API-Key` header, or `?key=` for clients that cannot set headers)
 
 ## Endpoints
