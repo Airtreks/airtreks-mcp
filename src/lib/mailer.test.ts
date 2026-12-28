@@ -2,7 +2,8 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { _sendgridMailer as mailer } from "./mailer.js";
 
-const MAIL = { to: "a@example.com", subject: "s", text: "t", html: "<p>h</p>" };
+const TO = "a@example.com";
+const LINK = "https://mcp.airtreks.com/register/confirm?token=aaaa.bbbb";
 
 function withEnv(vars: Record<string, string | undefined>, fn: () => Promise<void>) {
   const saved: Record<string, string | undefined> = {};
@@ -21,7 +22,7 @@ test("a send posts the mail with the key, no link tracking, a timeout and no red
     let seen: any;
     const real = globalThis.fetch;
     globalThis.fetch = (async (url: any, init: any) => { seen = { url: String(url), init }; return new Response(null, { status: 202 }); }) as any;
-    try { await mailer.send(MAIL); } finally { globalThis.fetch = real; }
+    try { await mailer.sendConfirmation(TO, LINK); } finally { globalThis.fetch = real; }
     assert.equal(seen.url, "https://mail.example.test/send");
     assert.equal(seen.init.headers.Authorization, "Bearer SG.test");
     assert.equal(seen.init.redirect, "error");
@@ -31,6 +32,8 @@ test("a send posts the mail with the key, no link tracking, a timeout and no red
     assert.equal(body.from.email, "mcp@airtreks.com");
     assert.equal(body.tracking_settings.click_tracking.enable, false);
     assert.equal(body.tracking_settings.open_tracking.enable, false);
+    assert.equal(body.subject, "Confirm your email to get your AirTreks MCP key");
+    assert.ok(body.content.every((c: any) => c.value.includes(LINK)), "the link is in the text and the html part");
   });
 });
 
@@ -42,8 +45,22 @@ test("a provider error becomes an error that does not repeat the address or the 
     const realErr = console.error;
     console.error = (...a: any[]) => { logged.push(a.join(" ")); };
     try {
-      await assert.rejects(() => mailer.send(MAIL), (e: Error) => !/a@example\.com|SG\.secretkey/.test(e.message));
+      await assert.rejects(() => mailer.sendConfirmation(TO, LINK), (e: Error) => !/a@example\.com|SG\.secretkey/.test(e.message));
     } finally { globalThis.fetch = real; console.error = realErr; }
     assert.ok(!logged.join(" ").includes("a@example.com") && !logged.join(" ").includes("SG.secretkey"));
   });
+});
+
+test("another mailer can be plugged in (AirTreks' hosted server uses Apex)", async () => {
+  const { getMailer, setMailer } = await import("./mailer.js");
+  const before = getMailer();
+  const sent: Array<[string, string]> = [];
+  setMailer({ isConfigured: () => true, sendConfirmation: async (to, link) => { sent.push([to, link]); } });
+  try {
+    await getMailer().sendConfirmation("b@example.com", LINK);
+    assert.deepEqual(sent, [["b@example.com", LINK]]);
+    assert.equal(getMailer().isConfigured(), true);
+  } finally {
+    setMailer(before);
+  }
 });

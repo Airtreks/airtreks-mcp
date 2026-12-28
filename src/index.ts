@@ -14,7 +14,7 @@ import { registerLimitFor } from "./lib/register-limit.js";
 import { getMailer } from "./lib/mailer.js";
 import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken } from "./lib/key-confirm.js";
 import { issueVerifiedKey, normalizeEmail } from "./lib/api-keys.js";
-import { confirmPage, keyPage, messagePage, confirmEmail } from "./key-pages.js";
+import { confirmPage, keyPage, messagePage } from "./key-pages.js";
 import { createHash } from "node:crypto";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
@@ -267,7 +267,7 @@ async function startHttp() {
           const base = (process.env.PUBLIC_BASE_URL || "https://mcp.airtreks.com").replace(/\/+$/, "");
           const link = `${base}/register/confirm?token=${signConfirmToken(addr, (name || "").slice(0, 100), secretForLinks)}`;
           try {
-            await getMailer().send({ to: addr, ...confirmEmail(link) });
+            await getMailer().sendConfirmation(addr, link);
           } catch {
             res.writeHead(502, { "Content-Type": "application/json" });
             res.end(JSON.stringify({ error: "We could not send the confirmation email just now. Try again in a few minutes." }));
