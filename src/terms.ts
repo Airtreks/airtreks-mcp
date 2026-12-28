@@ -22,7 +22,7 @@ export const TERMS_HTML = `<!doctype html>
 </head>
 <body>
 <h1>AirTreks MCP Server Terms of Use</h1>
-<p><em>Effective October 2026</em></p>
+<p><em>Updated December 2026</em></p>
 
 <p>These terms govern your use of the AirTreks MCP Server at <code>mcp.airtreks.com</code>
 and its REST API, including through an AI assistant such as ChatGPT or Claude
@@ -40,9 +40,11 @@ set dates, and send a trip request to an AirTreks travel consultant.</p>
 <li>Price ranges are estimates drawn from past AirTreks bookings. They are not quotes.</li>
 <li>Live prices are accurate when retrieved. Availability and price can change at any
 time, and nothing is held or reserved for you.</li>
-<li>The service does not book flights, issue tickets or take payment. A booking exists
-only when you complete it with an AirTreks consultant, under the booking terms they
-give you.</li>
+<li>The service does not book flights or issue tickets. A booking exists only when you
+complete it with an AirTreks consultant, under the booking terms they give you. The
+only thing you can pay for through the service is searches (see "Paid searches").</li>
+<li>Live prices are available once you have left a trip request with AirTreks or hold an
+API key. Price ranges and trip requests are open to everyone.</li>
 <li>AI assistants reword what the service returns and can get details wrong. Confirm
 routes, dates and prices with a consultant before you book.</li>
 </ul>
@@ -68,7 +70,27 @@ that breaks these terms or harms the service.</p>
 
 <h2>API keys</h2>
 <p>Keep your API key private. You are responsible for requests made with it, and
-AirTreks may change its limits or revoke it.</p>
+AirTreks may change its limits or revoke it. A key you get with your email is free for
+one day, after which it has the same limits as using the service with no key unless
+you buy searches or leave a trip request. Do not share or resell a key.</p>
+
+<h2>Paid searches</h2>
+<ul>
+<li>You can buy searches for an API key as a pack, or on a monthly or annual plan. A
+search is one live fare lookup. A quote for a whole multi-stop trip uses several.</li>
+<li>Payment is taken by Stripe on its own page. AirTreks does not see or store your card
+number. Prices are in US dollars.</li>
+<li>Purchased searches are added to the key you buy them for and stay on that key. They
+are used after the key's free daily allowance. A key has a daily ceiling, so no plan
+is unlimited.</li>
+<li>All sales are final. Searches and plan payments are not refundable, including
+searches you have not used.</li>
+<li>You can cancel a monthly or annual plan at any time to stop future payments. Cancelling
+does not refund the period you have already paid for, and searches already added stay
+on your key.</li>
+<li>AirTreks may change prices for future purchases. A price you have already paid does
+not change.</li>
+</ul>
 
 <h2>No warranty and limit of liability</h2>
 <p>The service is provided "as is" and "as available", and AirTreks may change or

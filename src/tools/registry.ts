@@ -2,6 +2,7 @@ import { z } from "zod";
 import { chargeSpend } from "../lib/spend-ledger.js";
 import { currentCaller } from "../lib/caller.js";
 import { liveAccess, lockedAnswer, markLead } from "../lib/lead-gate.js";
+import { payLinks } from "../lib/pay-links.js";
 import { normalizeCode } from "../data/city-aliases.js";
 import { TRIP_PLANNER_URL } from "../lib/links.js";
 import { routeValidateSchema, routeValidate } from "./route-validate.js";
@@ -260,7 +261,7 @@ export function moreAccess(reason?: "global" | "caller"): string {
   if (reason !== "caller") return "";
   const caller = currentCaller() ?? "";
   if (caller.startsWith("at_")) {
-    return process.env.PAY_LINK_URL
+    return payLinks().length > 0 || process.env.PAY_LINK_URL
       ? " To keep going today, buy searches for this key: call GET https://mcp.airtreks.com/balance with your key, which returns your link."
       : " To keep going today, email partnerships@airtreks.com and ask to add searches to this key.";
   }
