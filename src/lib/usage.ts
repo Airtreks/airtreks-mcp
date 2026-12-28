@@ -28,6 +28,7 @@ export type Outcome =
   | "pending"
   | "unavailable"
   | "budget_exhausted"
+  | "locked"
   | "error";
 
 export type Stage = "estimate" | "quote" | "submit_tried" | "lead_created";
@@ -152,6 +153,7 @@ export function classifyOutcome(tool: string, result: unknown, threw = false): O
 
   if (r.status === "needs_input") return "needs_input";
   if (r.duplicate === true) return "duplicate";
+  if (r.liveAccess === "locked") return "locked";
   if (r.tryInstead && typeof r.message === "string" && /reached its limit/i.test(r.message)) return "budget_exhausted";
 
   if (tool === "trip_idea_create") {

@@ -17,7 +17,7 @@ export interface ApiKey {
   tier: "free" | "pro" | "partner" | "internal";
   dailyLimit: number;
   enabled: boolean;
-  /** Self-serve keys only: the free week ends here (AIR-1535). Absent means no trial. */
+  /** Self-serve keys only: the free day ends here (AIR-1535). Absent means no trial. */
   trialEndsAt?: string;
 }
 
@@ -65,8 +65,8 @@ export function registerKey(email: string, name: string): ApiKey {
 export const SELF_SERVE_DAILY_LIMIT = 300;
 
 /** Days a self-serve key keeps its higher limits for free. */
-export const TRIAL_DAYS = 7;
-/** Requests a day with no key, and for a key whose free week is over. */
+export const TRIAL_DAYS = 1;
+/** Requests a day with no key, and for a key whose free day is over. */
 export const ANON_DAILY_LIMIT = 100;
 
 export function trialEnded(k: Pick<ApiKey, "trialEndsAt">, now: number = Date.now()): boolean {
