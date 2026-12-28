@@ -27,12 +27,17 @@ export function keyPage(key: string, freeUntil: string | undefined, existing: bo
 <p>${existing ? "You already had a key for this address, so this is the same one." : "Copy it now and keep it private. It is shown once."}</p>
 
 <h2>Connect it</h2>
+<p>Use a header when your app lets you set one. Apps that only take an address (Claude.ai, ChatGPT and others) use the address form.</p>
 <p><strong>Claude Code</strong></p>
 <pre>claude mcp add --transport http airtreks https://mcp.airtreks.com/mcp --header "X-API-Key: ${k}"</pre>
-<p><strong>Cursor and most other MCP clients</strong> (<code>mcp.json</code>)</p>
+<p><strong>Cursor, Windsurf and most other MCP apps</strong> (<code>mcp.json</code>)</p>
 <pre>{ "mcpServers": { "airtreks": { "url": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${k}" } } } }</pre>
-<p><strong>Claude.ai and other clients that cannot send a header:</strong> use this URL as the connector address.</p>
+<p><strong>Gemini CLI</strong> (<code>~/.gemini/settings.json</code>)</p>
+<pre>{ "mcpServers": { "airtreks": { "httpUrl": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${k}" } } } }</pre>
+<p><strong>Claude.ai, ChatGPT, and any app that only takes an address:</strong> add a custom connector and paste this address. Treat it like a password: it contains your key.</p>
 <pre>https://mcp.airtreks.com/mcp?key=${k}</pre>
+<p><strong>Grok</strong> works through the xAI API (its remote MCP tool), not the Grok app: add this to the request's <code>tools</code>.</p>
+<pre>{ "type": "mcp", "server_label": "airtreks", "server_url": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${k}" } }</pre>
 
 <h2>What you get</h2>
 <p>Live fares are free for one day${freeUntil ? ` (until ${escapeHtml(freeUntil)})` : ""}. Price ranges for any multi-stop trip are always free. After the free day the key has the same limits as using the service with no key, unless you buy searches: call <code>GET https://mcp.airtreks.com/balance</code> with your key to see the options.</p>

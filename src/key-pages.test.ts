@@ -53,3 +53,15 @@ test("a key that would carry markup is escaped everywhere on the key page", () =
   const html = keyPage(evil, undefined, false);
   assert.ok(!html.includes("<img src=x"));
 });
+
+test("the key page covers Claude Code, Cursor, Gemini CLI, address-only apps (Claude.ai, ChatGPT) and Grok", () => {
+  const key = "at_" + "c".repeat(48);
+  const html = keyPage(key, undefined, false);
+  assert.match(html, /claude mcp add --transport http airtreks/);
+  assert.match(html, /"mcpServers"[^]*"url": "https:\/\/mcp\.airtreks\.com\/mcp"[^]*"X-API-Key"/);
+  assert.match(html, /"httpUrl": "https:\/\/mcp\.airtreks\.com\/mcp"/);
+  assert.match(html, /ChatGPT/);
+  assert.match(html, /mcp\.airtreks\.com\/mcp\?key=at_c+/);
+  assert.match(html, /"type": "mcp"[^]*"server_url"/);
+  assert.match(html, /Treat it like a password/);
+});
