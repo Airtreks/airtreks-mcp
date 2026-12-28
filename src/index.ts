@@ -22,6 +22,7 @@ import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } 
 import { handleStripeWebhook, balanceView, requestLimitFor } from "./lib/billing.js";
 import { lookupKey, registerKey, registerSelfServeKey, trialEnded, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
+import { checkAdmin, weakSecretWarning } from "./lib/admin-auth.js";
 import { runAsCaller, type CallerContext } from "./lib/caller.js";
 import { callerGroup, hashId, recordToolCall, sanitizeClient, clientFromUserAgent } from "./lib/usage.js";
 import { TOOLS, normalizeCityArgs, toolAnnotations, toolMeta } from "./tools/registry.js";
@@ -122,6 +123,20 @@ async function startHttp() {
     };
 
     return { sid, transport, server: mcpServer };
+  }
+
+  // The admin routes (/stats, /keys): secret in the X-Stats-Key header only, failed guesses counted per address.
+  for (const name of ["STATS_SECRET", "REGISTER_SECRET"]) {
+    const warning = weakSecretWarning(name, process.env[name]);
+    if (warning) console.warn(warning);
+  }
+  function adminOk(req: IncomingMessage, res: ServerResponse): boolean {
+    const ip = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
+    const verdict = checkAdmin(req.headers["x-stats-key"], process.env.STATS_SECRET || "", ip);
+    if (verdict === "ok") return true;
+    res.writeHead(verdict === "locked" ? 429 : 401, { "Content-Type": "application/json" });
+    res.end(JSON.stringify({ error: verdict === "locked" ? "Too many failed attempts. Try again tomorrow." : "Unauthorized. Send the secret in the X-Stats-Key header." }));
+    return false;
   }
 
   const httpServer = createServer(async (req, res) => {
@@ -271,13 +286,7 @@ async function startHttp() {
     }
 
     if (url.pathname === "/keys") {
-      const secret = process.env.STATS_SECRET || "";
-      const provided = url.searchParams.get("key") || req.headers["x-stats-key"] as string || "";
-      if (!secret || !safeEqual(String(provided), secret)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized" }));
-        return;
-      }
+      if (!adminOk(req, res)) return;
       // POST /keys with {"name": "..."} mints an internal key for our own testing and tooling (AIR-1401).
       // Only internal keys can be made here. The key is shown once; list and revoke work as before.
       if (req.method === "POST") {
@@ -459,13 +468,7 @@ async function startHttp() {
 
     // Stats dashboard (protected)
     if (url.pathname === "/stats") {
-      const secret = process.env.STATS_SECRET || "";
-      const provided = url.searchParams.get("key") || req.headers["x-stats-key"] as string || "";
-      if (!secret || !safeEqual(String(provided), secret)) {
-        res.writeHead(401, { "Content-Type": "application/json" });
-        res.end(JSON.stringify({ error: "Unauthorized. Provide ?key= or X-Stats-Key header." }));
-        return;
-      }
+      if (!adminOk(req, res)) return;
       res.writeHead(200, { "Content-Type": "application/json" });
       res.end(JSON.stringify(getStats(), null, 2));
       return;
