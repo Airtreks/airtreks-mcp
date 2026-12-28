@@ -136,6 +136,24 @@ test("an unpriceable itinerary explains why, and points at a consultant", async 
   assert.ok(out.planYourTrip);
 });
 
+test("an unpriceable itinerary suggests itinerary_quote and the email path (AIR-1534)", async () => {
+  const out = await withBackend(backend(quote({ options: [], message: undefined })), () =>
+    fareQuote({ cities: ["LAX", "NRT", "BKK"], dates: ["2026-11-12", "2026-11-20"] }),
+  );
+
+  assert.match(out.tryInstead!, /itinerary_quote/);
+  assert.match(out.nextStep!, /trip_idea_create/);
+});
+
+test("a priced quote says how to get a bookable itinerary by email (AIR-1534)", async () => {
+  const out = await withBackend(backend(quote()), () => fareQuote({ cities: ["LAX", "NRT"], dates: ["2026-11-12"] }));
+
+  assert.ok(out.options!.length > 0);
+  assert.match(out.nextStep!, /bookable itinerary/);
+  assert.match(out.nextStep!, /trip_idea_create/);
+  assert.doesNotMatch(out.nextStep!, /margin|cost|markup/i);
+});
+
 test("a date/leg mismatch surfaces the upstream message, not a crash", async () => {
   const out = await withBackend(
     backend(new Error("This route has 2 flights, so it needs 2 departure dates (got 1).")),
