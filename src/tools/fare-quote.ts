@@ -86,7 +86,12 @@ export interface FareQuoteToolResult {
   message?: string;
   error?: string;
   tryInstead?: string;
+  nextStep?: string;
 }
+
+/** A fare answer is where most conversations end, so say what leads to a bookable itinerary (AIR-1534). */
+export const NEXT_STEP =
+  "AirTreks can email the customer a bookable itinerary for this trip. If they want that, ask for their details and call trip_idea_create; the first call, with no questionsAnswers, returns the questions to ask them.";
 
 function describeTravellers(a: number, c: number, i: number): string {
   const parts: string[] = [`${a} adult${a === 1 ? "" : "s"}`];
@@ -167,6 +172,8 @@ export async function fareQuote(args: {
         result.message,
         "We couldn't price this itinerary as a single fare. Complex multi-stop trips often need to be split across separate tickets — an AirTreks consultant builds those by hand.",
       ),
+      tryInstead: "itinerary_quote prices the same trip split across tickets, which often works when a single fare does not.",
+      nextStep: NEXT_STEP,
       planYourTrip: TRIP_PLANNER_URL,
     };
   }
@@ -223,6 +230,7 @@ export async function fareQuote(args: {
         ? "Served from fares retrieved in the last few minutes rather than a fresh search."
         : "Retrieved just now.",
     ],
+    nextStep: NEXT_STEP,
     planYourTrip: TRIP_PLANNER_URL,
   };
 }
