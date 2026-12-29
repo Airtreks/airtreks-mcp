@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { signConfirmToken, verifyConfirmToken, consumeConfirmToken, confirmSecret, CONFIRM_TTL_MS, _resetConfirmForTests } from "./key-confirm.js";
+import { signConfirmToken, verifyConfirmToken, consumeConfirmToken, confirmSecret, CONFIRM_TTL_MS, _resetConfirmForTests, rememberNotes, takeNotes, cleanText } from "./key-confirm.js";
 
 const SECRET = "k".repeat(48);
 
@@ -50,4 +50,25 @@ test("the secret must be at least 32 characters", () => {
   } finally {
     if (prev === undefined) delete process.env.KEY_CONFIRM_SECRET; else process.env.KEY_CONFIRM_SECRET = prev;
   }
+});
+
+test("notes wait for the link and are handed over once, only while it is valid", () => {
+  _resetConfirmForTests();
+  const t0 = Date.now();
+  rememberNotes("a@example.com", "pricing RTW trips for clients", t0);
+  assert.equal(takeNotes("a@example.com", t0 + 1000), "pricing RTW trips for clients");
+  assert.equal(takeNotes("a@example.com", t0 + 2000), "", "handed over once");
+  rememberNotes("b@example.com", "late", t0);
+  assert.equal(takeNotes("b@example.com", t0 + CONFIRM_TTL_MS + 1000), "", "gone after the link would have expired");
+  rememberNotes("c@example.com", "first", t0);
+  rememberNotes("c@example.com", "", t0);
+  assert.equal(takeNotes("c@example.com", t0), "", "a newer empty answer replaces the old one");
+});
+
+test("cleanText trims, caps, removes control characters and neutralizes angle brackets", () => {
+  assert.equal(cleanText("  Ann  ", 100), "Ann");
+  assert.equal(cleanText("a".repeat(600), 500).length, 500);
+  assert.equal(cleanText("line1\nline2\u0000\t", 100), "line1 line2");
+  assert.ok(!/[<>]/.test(cleanText('<img src=x onerror="a()">', 100)));
+  for (const v of [undefined, null, 42, {}, ["x"]]) assert.equal(cleanText(v as any, 10), "");
 });

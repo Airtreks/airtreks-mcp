@@ -180,7 +180,7 @@ Full OpenAPI 3.1 spec: [`https://mcp.airtreks.com/openapi.json`](https://mcp.air
 | `/api/{tool}` | REST twin of each tool (POST, JSON body) |
 | `/openapi.json` | OpenAPI 3.1 spec for the REST surface |
 | `/health` | Health check |
-| `/register` | Get an API key. Open it in a browser for a form, or POST `{"email": ...}`; open the link we email and the key is shown once. Free for one day |
+| `/register` | Get an API key. Open it in a browser for a form, or POST `{"email": ..., "name": ..., "notes": ...}` (name required, notes optional: what you are trying to accomplish); open the link we email and the key is shown once. Free for one day |
 | `/privacy` | Privacy policy |
 | `/favicon.ico`, `/favicon.svg` | AirTreks mark — the icon AI directories show for this server |
 | `/` | Server info |

@@ -60,4 +60,35 @@ export function consumeConfirmToken(token: unknown, secret: string, now: number 
   return payload;
 }
 
-export function _resetConfirmForTests() { used.clear(); }
+/**
+ * What a person said they are trying to accomplish waits here, by address, until they open the link.
+ * Memory only and kept for the life of the link: notes can be long, and the link must stay short.
+ */
+const pendingNotes = new Map<string, { notes: string; exp: number }>();
+const MAX_PENDING = 5000;
+
+export function rememberNotes(email: string, notes: string, now: number = Date.now()) {
+  for (const [k, v] of pendingNotes) if (v.exp <= now) pendingNotes.delete(k);
+  if (!notes) { pendingNotes.delete(email); return; }
+  if (pendingNotes.size >= MAX_PENDING && !pendingNotes.has(email)) return;
+  pendingNotes.set(email, { notes, exp: now + CONFIRM_TTL_MS });
+}
+
+export function takeNotes(email: string, now: number = Date.now()): string {
+  const v = pendingNotes.get(email);
+  pendingNotes.delete(email);
+  return v && v.exp > now ? v.notes : "";
+}
+
+/** Free text from a form: control characters out, angle brackets neutralized (it may be shown in staff tools), trimmed, capped. */
+export function cleanText(value: unknown, max: number): string {
+  if (typeof value !== "string") return "";
+  return value
+    .replace(/[\u0000-\u001f\u007f\u2028\u2029]+/g, " ")
+    .replace(/</g, "\u2039")
+    .replace(/>/g, "\u203a")
+    .trim()
+    .slice(0, max);
+}
+
+export function _resetConfirmForTests() { used.clear(); pendingNotes.clear(); }

@@ -140,3 +140,16 @@ test("an address that holds a key issued by hand is not given a second one", asy
   registerKey("hand-issued@example.com", "Partner");
   assert.equal(issueVerifiedKey("hand-issued@example.com", ""), null);
 });
+
+test("a verified key keeps what the person said they are trying to accomplish", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  const first = issueVerifiedKey("notes1@example.com", "Nora", "pricing RTW trips for clients")!;
+  assert.equal(first.key.notes, "pricing RTW trips for clients");
+  assert.equal(first.key.name, "Nora");
+  const noNotes = issueVerifiedKey("notes2@example.com", "Nick")!;
+  assert.equal("notes" in noNotes.key, false);
+  // confirming again shows the same key and does not overwrite its notes
+  const again = issueVerifiedKey("notes1@example.com", "Nora", "something else")!;
+  assert.equal(again.existing, true);
+  assert.equal(again.key.notes, "pricing RTW trips for clients");
+});

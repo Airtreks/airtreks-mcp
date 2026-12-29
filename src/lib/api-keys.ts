@@ -19,6 +19,8 @@ export interface ApiKey {
   enabled: boolean;
   /** Self-serve keys only: the free day ends here (AIR-1535). Absent means no trial. */
   trialEndsAt?: string;
+  /** Self-serve keys: what the person said they are trying to accomplish (AIR-1541). */
+  notes?: string;
 }
 
 interface KeyStore {
@@ -118,7 +120,7 @@ export function registerSelfServeKey(email: string, name: string): ApiKey | null
  * free day, unless this address already had one (revoked), whose end date is kept so re-registering
  * cannot restart it. Returns null when the address belongs to a key issued by hand.
  */
-export function issueVerifiedKey(email: string, name: string): { key: ApiKey; existing: boolean } | null {
+export function issueVerifiedKey(email: string, name: string, notes?: string): { key: ApiKey; existing: boolean } | null {
   load();
   const e = normalizeEmail(email);
   const mine = store.keys.filter((k) => normalizeEmail(k.email) === e);
@@ -136,6 +138,7 @@ export function issueVerifiedKey(email: string, name: string): { key: ApiKey; ex
     dailyLimit: SELF_SERVE_DAILY_LIMIT,
     enabled: true,
     trialEndsAt: earlier ?? new Date(Date.now() + TRIAL_DAYS * 86400000).toISOString(),
+    ...(notes ? { notes } : {}),
   };
   store.keys.push(key);
   save();

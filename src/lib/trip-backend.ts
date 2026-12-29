@@ -69,7 +69,7 @@ export async function forwardTripRequest(args: unknown): Promise<any> {
   if (!key) {
     return {
       error: "Submitting a trip request from a local install requires an AirTreks API key.",
-      register: `Get one with: POST ${HOSTED_API}/register {"email": "you@example.com"}`,
+      register: `Get one with: POST ${HOSTED_API}/register {"email": "you@example.com", "name": "Your Name"}`,
       hint: "Set the AIRTREKS_API_KEY environment variable and try again.",
     };
   }
