@@ -193,7 +193,7 @@ test("a key with no balance is refused once its free searches are gone", () => {
   _resetLedgerForTests(0);
   const { rec } = newKey();
   runAsCaller(rec.key, () => {
-    for (let i = 0; i < 300; i++) assert.equal(chargeSpend(1).allowed, true);
+    for (let i = 0; i < 100; i++) assert.equal(chargeSpend(1).allowed, true);
     const v = chargeSpend(1);
     assert.equal(v.allowed, false);
     assert.equal(v.reason, "caller");
@@ -205,7 +205,7 @@ test("a key with a balance keeps going after its free searches, and the balance 
   const { rec, keyId } = newKey();
   deliver(paid("evt_spend1", keyId, 10));
   runAsCaller(rec.key, () => {
-    for (let i = 0; i < 300; i++) chargeSpend(1);
+    for (let i = 0; i < 100; i++) chargeSpend(1);
     assert.equal(billing.balanceOf(rec.key), 10, "free searches are used first");
     for (let i = 0; i < 10; i++) assert.equal(chargeSpend(1).allowed, true, `paid search ${i + 1}`);
     assert.equal(billing.balanceOf(rec.key), 0);
@@ -218,7 +218,7 @@ test("a refused call does not take purchased searches", () => {
   const { rec, keyId } = newKey();
   deliver(paid("evt_spend2", keyId, 5));
   runAsCaller(rec.key, () => {
-    for (let i = 0; i < 300; i++) chargeSpend(1);
+    for (let i = 0; i < 100; i++) chargeSpend(1);
     // A 20-search call needs more than the 5 left: refused, balance untouched.
     assert.equal(chargeSpend(20).allowed, false);
     assert.equal(billing.balanceOf(rec.key), 5);
@@ -230,7 +230,7 @@ test("a call that straddles the free limit takes only the overflow from the bala
   const { rec, keyId } = newKey();
   deliver(paid("evt_spend3", keyId, 100));
   runAsCaller(rec.key, () => {
-    for (let i = 0; i < 295; i++) chargeSpend(1);
+    for (let i = 0; i < 95; i++) chargeSpend(1);
     assert.equal(chargeSpend(10).allowed, true); // 5 free, 5 paid
     assert.equal(billing.balanceOf(rec.key), 95);
   });
@@ -513,7 +513,7 @@ test("the terms page covers paid searches, no refunds, and no longer says the se
   assert.match(TERMS_HTML, /<h2>Paid searches<\/h2>/);
   assert.match(TERMS_HTML, /not refundable/);
   assert.match(TERMS_HTML, /Stripe/);
-  assert.match(TERMS_HTML, /one\s+day/);
+  assert.match(TERMS_HTML, /3\s+days/);
   assert.ok(!/issue tickets or take payment/.test(TERMS_HTML));
 });
 
@@ -532,10 +532,10 @@ test("buy links never carry the owner's email", () => {
 test("free-day keys together stop at the shared ceiling, but a paying key and an anonymous caller are unaffected", async () => {
   const { TRIAL_POOL_DAILY } = await import("./spend-ledger.js");
   _resetLedgerForTests(0);
-  const keys = Array.from({ length: 4 }, () => newKey().rec);
+  const keys = Array.from({ length: 12 }, () => newKey().rec);
   let allowed = 0;
-  // Each key alone would be allowed 300; together they may spend only the pool.
-  for (let round = 0; round < 300; round++) {
+  // Each key alone would be allowed 100; twelve of them together may spend only the pool.
+  for (let round = 0; round < 100; round++) {
     for (const k of keys) {
       if (runAsCaller(k.key, () => chargeSpend(1)).allowed) allowed++;
     }
@@ -553,14 +553,14 @@ test("a refused free-day call spends nothing from the pool", async () => {
   const { TRIAL_POOL_DAILY } = await import("./spend-ledger.js");
   _resetLedgerForTests(0);
   const k = newKey().rec;
-  // 300 per key: take 300 so this key is out; the pool still has room, and a second key can use it.
-  for (let i = 0; i < 300; i++) runAsCaller(k.key, () => chargeSpend(1));
+  // 100 per key: take 100 so this key is out; the pool still has room, and a second key can use it.
+  for (let i = 0; i < 100; i++) runAsCaller(k.key, () => chargeSpend(1));
   const refused = runAsCaller(k.key, () => chargeSpend(1));
   assert.equal(refused.allowed, false);
   const other = newKey().rec;
   let ok = 0;
   for (let i = 0; i < 400; i++) if (runAsCaller(other.key, () => chargeSpend(1)).allowed) ok++;
-  assert.equal(ok, Math.min(300, TRIAL_POOL_DAILY - 300), "the refused call did not eat the pool");
+  assert.equal(ok, Math.min(100, TRIAL_POOL_DAILY - 100), "the refused call did not eat the pool");
 });
 
 function endTrialOf(key: string) {

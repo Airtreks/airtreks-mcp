@@ -11,11 +11,11 @@ import { fileURLToPath } from "node:url";
 import { checkRateLimit, peekRateLimit, getRateLimitHeaders } from "./lib/rate-limit.js";
 import { matchPlatform, refreshOpenAIRanges, PLATFORM_SESSION_DAILY_LIMIT } from "./lib/cidr.js";
 import { registerLimitFor } from "./lib/register-limit.js";
-import { getMailer } from "./lib/mailer.js";
-import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken, rememberNotes, takeNotes, cleanText } from "./lib/key-confirm.js";
-import { issueVerifiedKey, normalizeEmail } from "./lib/api-keys.js";
+import { confirmSecret, verifyConfirmToken, consumeConfirmToken, takeNotes, takeTrip, cleanText } from "./lib/key-confirm.js";
+import { sendKeyLink } from "./lib/key-offer.js";
+import { markLead } from "./lib/lead-gate.js";
+import { issueVerifiedKey } from "./lib/api-keys.js";
 import { confirmPage, keyPage, messagePage, registerPage, PAGE_CSP } from "./key-pages.js";
-import { createHash } from "node:crypto";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
 
@@ -205,6 +205,8 @@ async function startHttp() {
       console.log(JSON.stringify({ evt: "register_confirmed", existing: issued.existing }));
       // Searches bought before this address had a key are added now.
       const bought = claimPendingCredits(issued.key);
+      // A trip sent with this address earns the free live-fare window, opened now that the address is confirmed.
+      if (takeTrip(payload.email)) markLead(issued.key.key);
       return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing, bought));
     }
 
@@ -285,28 +287,15 @@ async function startHttp() {
           }
           // The address must be proved before it gets a key (AIR-1541): a signed link is emailed and the key
           // is shown only on the page it opens. Never skipped: with no mail sender or secret this refuses.
-          const secretForLinks = confirmSecret();
-          if (!secretForLinks || !getMailer().isConfigured()) {
-            res.writeHead(503, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "Email keys are being set up and are not open yet. Try again later, or email partnerships@airtreks.com." }));
-            return;
-          }
-          const addr = normalizeEmail(email);
-          // Each address may be sent only a few links a day, so this cannot be used to flood someone's inbox.
-          const perEmail = checkRateLimit("confirmmail:" + createHash("sha256").update(addr).digest("hex").slice(0, 24), 3);
-          if (!perEmail.allowed) {
-            res.writeHead(429, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "A link was already sent to that address several times today. Check its inbox and spam folder, or try tomorrow." }));
-            return;
-          }
-          const base = (process.env.PUBLIC_BASE_URL || "https://mcp.airtreks.com").replace(/\/+$/, "");
-          const link = `${base}/register/confirm?token=${signConfirmToken(addr, personName, secretForLinks)}`;
-          rememberNotes(addr, cleanText(notes, 500));
-          try {
-            await getMailer().sendConfirmation(addr, link);
-          } catch {
-            res.writeHead(502, { "Content-Type": "application/json" });
-            res.end(JSON.stringify({ error: "We could not send the confirmation email just now. Try again in a few minutes." }));
+          const sent = await sendKeyLink(email, personName, { notes });
+          if (!sent.ok) {
+            const refusal = {
+              not_open: [503, "Email keys are being set up and are not open yet. Try again later, or email partnerships@airtreks.com."],
+              too_many: [429, "A link was already sent to that address several times today. Check its inbox and spam folder, or try tomorrow."],
+              send_failed: [502, "We could not send the confirmation email just now. Try again in a few minutes."],
+            }[sent.reason] as [number, string];
+            res.writeHead(refusal[0], { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: refusal[1] }));
             return;
           }
           console.log(JSON.stringify({ evt: "register_link_sent" }));
@@ -315,7 +304,7 @@ async function startHttp() {
           res.end(JSON.stringify({
             status: "check_your_email",
             message: "We emailed a confirmation link to that address. It works for 15 minutes. Open it, press the button, and your key is shown once. A person has to do this step, so give the key to your agent afterwards.",
-            note: "Free for one day, then the no-key limits apply until you buy a plan. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
+            note: "Free for 3 days, 100 live searches a day, then buy searches to keep pricing live. For a trip itself, call trip_idea_create and AirTreks will email a bookable itinerary.",
           }));
           return;
         }
@@ -502,7 +491,7 @@ async function startHttp() {
           trackRateLimitHit();
           const upgradeMsg = keyRecord
             ? trialEnded(keyRecord)
-              ? `Your free day has ended, so this key is on the no-key limit of ${rl.limit} requests/day. To get more, call GET https://mcp.airtreks.com/balance with your key, or email partnerships@airtreks.com.`
+              ? `Your free days have ended, so this key is on the no-key limit of ${rl.limit} requests/day. To get more, call GET https://mcp.airtreks.com/balance with your key, or email partnerships@airtreks.com.`
               : `${keyRecord.tier} tier: ${rl.limit} requests/day. Contact partnerships@airtreks.com for higher limits.`
             : `Free tier: ${rl.limit} requests/day. Register for an API key for higher limits: POST https://mcp.airtreks.com/register`;
           res.writeHead(429, { "Content-Type": "application/json", ...getRateLimitHeaders(rl) });

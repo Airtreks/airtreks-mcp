@@ -37,7 +37,7 @@ button{font-size:1em;padding:10px 18px;border:0;border-radius:6px;background:#1a
 
 export function registerPage(): string {
   return shell("Get an AirTreks MCP key", `<h1>Get an AirTreks MCP key</h1>
-<p>A key lets an AI assistant price trips with live fares through the AirTreks MCP server. It is free for one day; after that you can buy searches, or just ask the assistant to send your trip to AirTreks.</p>
+<p>A key lets an AI assistant price trips with live fares through the AirTreks MCP server. It is free for 3 days, up to 100 live searches a day, so you can see what it does. After that you can buy searches, or ask the assistant to send your trip to AirTreks, which opens another 3 free days.</p>
 <p>Enter your name and email. We send a link there; open it and press the button to see your key. We use your details only to confirm your address and to tell you about your key. See the <a href="/privacy">privacy policy</a> and the <a href="/terms">terms</a>.</p>
 <form method="post" action="/register">
 <p><label>Email<br><input type="email" name="email" required maxlength="254" autocomplete="email" style="width:100%;padding:8px;font-size:1em"></label></p>
@@ -82,7 +82,7 @@ ${codeBlock(grok)}
 <ul>${payLinks().map((l) => `<li><a href="${escapeHtml(l.url + "?client_reference_id=" + keyIdOf(key))}">${escapeHtml(l.label)}</a></li>`).join("")}</ul>
 
 <h2>What you get</h2>
-<p>Live fares are free for one day${freeUntil ? ` (until ${escapeHtml(freeUntil)})` : ""}. Price ranges for any multi-stop trip are always free. After the free day the key has the same limits as using the service with no key, unless you buy searches: call <code>GET https://mcp.airtreks.com/balance</code> with your key to see the options.</p>
+<p>Live fares are free for 3 days, up to 100 searches a day${freeUntil ? ` (until ${escapeHtml(freeUntil)})` : ""}. Price ranges for any multi-stop trip are always free. After the free days, live fares need bought searches (1,000 searches is $29): call <code>GET https://mcp.airtreks.com/balance</code> with your key to see the options.</p>
 
 <h2>When you have a trip in mind</h2>
 <p>Ask your agent to submit it. AirTreks emails a bookable itinerary and a travel consultant follows up. You can also plan it yourself at <a href="https://airtreks.com">airtreks.com</a>.</p>

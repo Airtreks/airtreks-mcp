@@ -76,16 +76,16 @@ test("spend caps: anonymous < self-serve, internal keys effectively open (AIR-15
   const internal = createInternalKey("cap-test");
   const anon = callerSpendLimit("ip:1.2.3.4");
   assert.equal(anon, 50);
-  assert.equal(callerSpendLimit(free.key), 300);
+  assert.equal(callerSpendLimit(free.key), 100, "a free key may spend 100 live searches a day");
   assert.ok(callerSpendLimit(internal.key) >= 100000);
   assert.ok(callerSpendLimit(free.key) > anon);
   assert.equal(callerSpendLimit("platform:anthropic"), 1000);
 });
 
-test("a self-serve key is free for one day, then falls back to the no-key limit (AIR-1535)", async () => {
+test("a self-serve key is free for 3 days, then falls back to the no-key limit (AIR-1535)", async () => {
   const k = registerSelfServeKey("trial@example.com", "")!;
   const day = 86400000;
-  assert.equal(TRIAL_DAYS, 1);
+  assert.equal(TRIAL_DAYS, 3);
   const ends = Date.parse(k.trialEndsAt!);
   assert.ok(Math.abs(ends - (Date.now() + TRIAL_DAYS * day)) < 60000);
   assert.equal(trialEnded(k, ends - 1), false);
@@ -93,7 +93,7 @@ test("a self-serve key is free for one day, then falls back to the no-key limit 
   assert.equal(trialEnded(k, ends), true);
   assert.equal(effectiveDailyLimit(k, ends + day), 100);
   const { callerSpendLimit } = await import("./caller.js");
-  assert.equal(callerSpendLimit(k.key), 300);
+  assert.equal(callerSpendLimit(k.key), 100);
   // Move the trial end into the past on disk, as if the free day had gone by.
   const file = join(process.env.DATA_DIR!, "api-keys.json");
   const saved = JSON.parse(readFileSync(file, "utf8"));

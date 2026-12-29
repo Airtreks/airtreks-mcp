@@ -1,6 +1,9 @@
 import { z } from "zod";
 import { chargeSpend } from "../lib/spend-ledger.js";
 import { currentCaller } from "../lib/caller.js";
+import { lookupKey, TRIAL_DAYS } from "../lib/api-keys.js";
+import { TRIAL_SEARCHES_PER_DAY } from "../lib/free-window.js";
+import { sendKeyLink } from "../lib/key-offer.js";
 import { liveAccess, lockedAnswer, markLead } from "../lib/lead-gate.js";
 import { payLinks } from "../lib/pay-links.js";
 import { normalizeCode } from "../data/city-aliases.js";
@@ -79,7 +82,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "trip_idea_create",
     title: "Submit a Trip Request (Consultant Handoff)",
-    description: "Submit the customer's trip to AirTreks as a complete, structured trip request - a human travel consultant takes over from there. Ask the traveler for everything before calling, never guess or fill in defaults: name, email, the cities in order (3-letter IATA codes), a departure date for every leg (the traveler's own dates, never invented; send datesGivenByTraveler true only when they gave them), number of passengers, cabin (economy, premium or business), and their answers to AirTreks' planning questions. Also ask about budget, flexible dates, preferences and anything else the consultant should know. Nothing is submitted until every detail is given: a call that is missing something only returns what is missing (status \"needs_input\"). Call once without questionsAnswers to receive the current planning questions to put to the traveler.",
+    description: "Submit the customer's trip to AirTreks as a complete, structured trip request - a human travel consultant takes over from there, and the traveler is emailed a link to their own trip page in the browser, with priced options they can buy. Ask the traveler for everything before calling, never guess or fill in defaults: name, email, the cities in order (3-letter IATA codes), a departure date for every leg (the traveler's own dates, never invented; send datesGivenByTraveler true only when they gave them), number of passengers, cabin (economy, premium or business), and their answers to AirTreks' planning questions. Also ask about budget, flexible dates, preferences and anything else the consultant should know. Nothing is submitted until every detail is given: a call that is missing something only returns what is missing (status \"needs_input\"). Call once without questionsAnswers to receive the current planning questions to put to the traveler.",
     schema: tripIdeaCreateSchema,
     fn: tripIdeaCreate,
     readOnly: false,
@@ -99,7 +102,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "fare_quote",
     title: "Price a Specific Itinerary with Live Fares",
-    description: "Get live, bookable-quality fares for one specific itinerary — actual flights, actual prices, for the dates given. Needs a departure date for every flown leg. Use this once the customer has settled on cities and dates and wants real numbers rather than a ballpark; use route_estimate instead when dates are still open. It prices the itinerary as a single fare, so very long or awkward multi-continent trips may come back unpriceable — those genuinely need to be split across separate tickets, which is what AirTreks consultants do by hand. Live fares unlock once the traveler has left their trip with AirTreks (trip_idea_create), or has an AirTreks key; until then this answers with how to unlock and points to route_estimate.",
+    description: "Get live, bookable-quality fares for one specific itinerary — actual flights, actual prices, for the dates given. Needs a departure date for every flown leg. Use this once the customer has settled on cities and dates and wants real numbers rather than a ballpark; use route_estimate instead when dates are still open. It prices the itinerary as a single fare, so very long or awkward multi-continent trips may come back unpriceable — those genuinely need to be split across separate tickets, which is what AirTreks consultants do by hand. Live fares unlock with an AirTreks key (free for 3 days at 100 searches a day, with a confirmed email) or after the traveler leaves their trip with AirTreks (trip_idea_create) and confirms their email; after the free days, buy searches. Until then this answers with how to unlock and points to route_estimate.",
     schema: fareQuoteSchema,
     fn: fareQuote,
     readOnly: true,
@@ -111,7 +114,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "itinerary_quote",
     title: "Price a Whole Multi-Stop Trip",
-    description: "Price a complete multi-stop or round-the-world trip and get back several ways of ticketing it — cheapest, fastest, fewest stops — with the actual tickets each one is built from. Use this for trips that will not go on a single fare, which is most itineraries with 3+ stops; use fare_quote when you want one specific itinerary on one ticket. It takes about a minute, so it returns a quoteReference immediately; call itinerary_quote_status with it straight away, and that call waits for the result. Keep that reference — it is the only way to retrieve the quote. Live fares unlock once the traveler has left their trip with AirTreks (trip_idea_create), or has an AirTreks key; until then this answers with how to unlock and points to route_estimate.",
+    description: "Price a complete multi-stop or round-the-world trip and get back several ways of ticketing it — cheapest, fastest, fewest stops — with the actual tickets each one is built from. Use this for trips that will not go on a single fare, which is most itineraries with 3+ stops; use fare_quote when you want one specific itinerary on one ticket. It takes about a minute, so it returns a quoteReference immediately; call itinerary_quote_status with it straight away, and that call waits for the result. Keep that reference — it is the only way to retrieve the quote. Live fares unlock with an AirTreks key (free for 3 days at 100 searches a day, with a confirmed email) or after the traveler leaves their trip with AirTreks (trip_idea_create) and confirms their email; after the free days, buy searches. Until then this answers with how to unlock and points to route_estimate.",
     schema: itineraryQuoteSchema,
     fn: itineraryQuote,
     readOnly: true,
@@ -265,7 +268,7 @@ export function moreAccess(reason?: "global" | "caller"): string {
       ? " To keep going today, buy searches for this key: call GET https://mcp.airtreks.com/balance with your key, which returns your link."
       : " To keep going today, email partnerships@airtreks.com and ask to add searches to this key.";
   }
-  return " For a higher daily limit, get a free key with a confirmed email (free for one day): POST https://mcp.airtreks.com/register with {\"email\": \"you@example.com\", \"name\": \"Your Name\"}; we email a link that a person opens to see the key.";
+  return " For a higher daily limit, get a free key with a confirmed email (100 live searches a day for 3 days): POST https://mcp.airtreks.com/register with {\"email\": \"you@example.com\", \"name\": \"Your Name\"}; we email a link that a person opens to see the key.";
 }
 
 /**
@@ -315,7 +318,37 @@ export function withLeadGate(tool: ToolDef): ToolDef {
   };
 }
 
-/** A submitted trip makes the caller a lead, which unlocks live pricing for them. */
+/**
+ * What an estimate says about getting more. An estimate is where most callers stop, so it ends with
+ * the two ways forward: ask again with a different route, or send a real trip and a verified email
+ * for actual fare options. A caller who can already price live is pointed at the live tools instead.
+ */
+export const ESTIMATE_GET_MORE =
+  "This is a free estimate, and you can get more of them by changing the route and asking again. For a taste of live fares, register for a free key (POST https://mcp.airtreks.com/register with an email and name): 100 live searches a day for 3 days. Or submit a valid round-the-world or multi-stop trip with a verified email (trip_idea_create, with the traveler's details and a date for every leg): AirTreks emails the traveler a link to their own trip page in the browser, with a few real fare options, live pricing, seat availability and itineraries they can buy. To keep pricing live after the free days, buy searches.";
+export const ESTIMATE_LIVE_NEXT =
+  "To see actual fares for dates, call fare_quote for one itinerary or itinerary_quote for a whole multi-stop trip.";
+
+export function withEstimateNudge(tool: ToolDef): ToolDef {
+  if (tool.name !== "route_estimate") return tool;
+  const inner = tool.fn;
+  return {
+    ...tool,
+    fn: async (args: any) => {
+      const result = await inner(args);
+      if (!result || typeof result !== "object" || result.error) return result;
+      return liveAccess(currentCaller()).allowed
+        ? { ...result, nextStep: ESTIMATE_LIVE_NEXT }
+        : { ...result, getMore: ESTIMATE_GET_MORE };
+    },
+  };
+}
+
+/**
+ * A submitted trip earns the free live-fare window, once the address is confirmed. A caller with a key
+ * has a confirmed address already, so its window opens now. A caller with no key is emailed a link to
+ * confirm the address; confirming gives them a key and opens the window. Either way the trip itself
+ * has already gone to a consultant, and the reply says what happens next.
+ */
 export function withLeadMark(tool: ToolDef): ToolDef {
   if (tool.name !== "trip_idea_create") return tool;
   const inner = tool.fn;
@@ -324,9 +357,23 @@ export function withLeadMark(tool: ToolDef): ToolDef {
     fn: async (args: any) => {
       const result = await inner(args);
       // Created, or already on file: either way we have their details. A call that only asked
-      // for more detail, or failed, unlocks nothing.
-      if (result && typeof result === "object" && ((result.success === true && result.tripIdeaId != null) || result.duplicate === true)) {
-        markLead(currentCaller());
+      // for more detail, or failed, earns nothing.
+      if (!(result && typeof result === "object" && ((result.success === true && result.tripIdeaId != null) || result.duplicate === true))) {
+        return result;
+      }
+      const caller = currentCaller();
+      if (caller?.startsWith("at_") && lookupKey(caller)) {
+        markLead(caller);
+        return { ...result, liveFares: `Live fares are on for this key for ${TRIAL_DAYS} days (${TRIAL_SEARCHES_PER_DAY} searches a day). Estimates stay free.` };
+      }
+      if (typeof args?.email === "string" && typeof args?.name === "string") {
+        const sent = await sendKeyLink(args.email, args.name, { fromTrip: true });
+        if (sent.ok) {
+          return {
+            ...result,
+            liveFares: `We emailed ${sent.address} a link to confirm the address. Confirming gives a free key: ${TRIAL_SEARCHES_PER_DAY} live fare searches a day for ${TRIAL_DAYS} days. Until then only estimates are available.`,
+          };
+        }
       }
       return result;
     },
@@ -334,4 +381,4 @@ export function withLeadMark(tool: ToolDef): ToolDef {
 }
 
 /** The registry as served: spending tools carry their budget guard and the lead gate. */
-export const TOOLS: ToolDef[] = RAW_TOOLS.map((t) => withLeadMark(withLeadGate(withBudget(t))));
+export const TOOLS: ToolDef[] = RAW_TOOLS.map((t) => withEstimateNudge(withLeadMark(withLeadGate(withBudget(t)))));

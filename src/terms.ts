@@ -43,8 +43,9 @@ time, and nothing is held or reserved for you.</li>
 <li>The service does not book flights or issue tickets. A booking exists only when you
 complete it with an AirTreks consultant, under the booking terms they give you. The
 only thing you can pay for through the service is searches (see "Paid searches").</li>
-<li>Live prices are available once you have left a trip request with AirTreks or hold an
-API key. Price ranges and trip requests are open to everyone.</li>
+<li>Live prices are available with an API key (free for 3 days, then for keys with bought
+searches), or after you leave a trip request with AirTreks and confirm your email.
+Price ranges and trip requests are open to everyone.</li>
 <li>AI assistants reword what the service returns and can get details wrong. Confirm
 routes, dates and prices with a consultant before you book.</li>
 </ul>
@@ -71,8 +72,8 @@ that breaks these terms or harms the service.</p>
 <h2>API keys</h2>
 <p>Keep your API key private. You are responsible for requests made with it, and
 AirTreks may change its limits or revoke it. A key you get with your email is free for
-one day, after which it has the same limits as using the service with no key unless
-you buy searches or leave a trip request. Do not share or resell a key.</p>
+3 days, up to 100 live searches a day, after which live fares need bought searches
+unless you leave a trip request, which opens another 3 free days. Do not share or resell a key.</p>
 
 <h2>Paid searches</h2>
 <ul>

@@ -73,7 +73,8 @@ test("the register page is a form that posts an email (and an optional name) to 
   assert.match(html, /name="name"/);
   assert.match(html, /href="\/privacy"/);
   assert.match(html, /href="\/terms"/);
-  assert.match(html, /free for one day/i);
+  assert.match(html, /free for 3 days/i);
+  assert.match(html, /100 live searches a day/i);
   assert.ok(!/name="secret"/.test(html), "the partner secret is never asked for");
 });
 

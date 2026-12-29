@@ -80,6 +80,24 @@ export function takeNotes(email: string, now: number = Date.now()): string {
   return v && v.exp > now ? v.notes : "";
 }
 
+/**
+ * An address that has submitted a trip waits here, for the life of the link, so that confirming the
+ * address also opens the free live-fare window the trip earned. Memory only.
+ */
+const pendingTrips = new Map<string, number>();
+
+export function rememberTrip(email: string, now: number = Date.now()) {
+  for (const [k, exp] of pendingTrips) if (exp <= now) pendingTrips.delete(k);
+  if (pendingTrips.size >= MAX_PENDING && !pendingTrips.has(email)) return;
+  pendingTrips.set(email, now + CONFIRM_TTL_MS);
+}
+
+export function takeTrip(email: string, now: number = Date.now()): boolean {
+  const exp = pendingTrips.get(email);
+  pendingTrips.delete(email);
+  return exp !== undefined && exp > now;
+}
+
 /** Free text from a form: control characters out, angle brackets neutralized (it may be shown in staff tools), trimmed, capped. */
 export function cleanText(value: unknown, max: number): string {
   if (typeof value !== "string") return "";
@@ -91,4 +109,4 @@ export function cleanText(value: unknown, max: number): string {
     .slice(0, max);
 }
 
-export function _resetConfirmForTests() { used.clear(); pendingNotes.clear(); }
+export function _resetConfirmForTests() { used.clear(); pendingNotes.clear(); pendingTrips.clear(); }
