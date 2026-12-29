@@ -153,3 +153,17 @@ test("a verified key keeps what the person said they are trying to accomplish", 
   assert.equal(again.existing, true);
   assert.equal(again.key.notes, "pricing RTW trips for clients");
 });
+
+test("a Bearer key is read like X-API-Key, and a Bearer token that is not ours is ignored (AIR-1541)", () => {
+  const u = (q = "") => new URL(`https://mcp.airtreks.com/mcp${q}`);
+  const key = "at_" + "a".repeat(48);
+  assert.equal(apiKeyFromRequest({ authorization: `Bearer ${key}` }, u()), key);
+  assert.equal(apiKeyFromRequest({ authorization: `bearer   ${key}  ` }, u()), key, "scheme is case-insensitive");
+  assert.equal(apiKeyFromRequest({ "x-api-key": "at_header", authorization: `Bearer ${key}` }, u()), "at_header", "X-API-Key wins");
+  assert.equal(apiKeyFromRequest({ authorization: `Bearer ${key}` }, u("?key=at_url")), key, "Bearer wins over ?key=");
+  assert.equal(apiKeyFromRequest({ authorization: "Bearer eyJhbGciOi.some.oauth-token" }, u()), "", "someone else's token is not a key");
+  assert.equal(apiKeyFromRequest({ authorization: "Bearer eyJhbGciOi.some.oauth-token" }, u("?key=at_url")), "at_url");
+  assert.equal(apiKeyFromRequest({ authorization: `Basic ${key}` }, u()), "");
+  assert.equal(apiKeyFromRequest({ authorization: `Bearer ${key} extra` }, u()), "");
+  assert.equal(apiKeyFromRequest({ authorization: ["Bearer " + key] }, u()), "", "a repeated header is not a string");
+});

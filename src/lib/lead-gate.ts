@@ -95,6 +95,10 @@ export function liveAccess(caller: string | undefined, now: number = Date.now())
   return hasLead(caller, now) ? { allowed: true, via: "lead" } : { allowed: false, reason: "no_key" };
 }
 
+/** For someone who has a key but sent it somewhere we did not read it, or sent one we do not know. */
+const HAVE_A_KEY =
+  "Already have a key? Send it as the X-API-Key header, as Authorization: Bearer <key>, or add ?key=<key> to the MCP URL, then start a new conversation: the key is read when a conversation starts. If it still says locked, the key is not recognized or has ended: check it at GET https://mcp.airtreks.com/balance (X-API-Key header).";
+
 /** The answer a locked caller gets: what to do instead, and how to unlock. */
 export function lockedAnswer(reason: LockReason) {
   const submit =
@@ -113,6 +117,7 @@ export function lockedAnswer(reason: LockReason) {
   return {
     liveAccess: "locked",
     message: "Live fares are unlocked once a traveler has left their trip with AirTreks, or has a key.",
+    haveAKey: HAVE_A_KEY,
     tryInstead:
       "route_estimate gives a price range for the same trip right now, with no dates needed. " +
       submit +

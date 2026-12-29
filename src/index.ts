@@ -368,7 +368,7 @@ async function startHttp() {
       }
       const view = balanceView(apiKeyFromRequest(req.headers as Record<string, unknown>, url));
       res.writeHead(view ? 200 : 401, { "Content-Type": "application/json", "Cache-Control": "no-store" });
-      res.end(JSON.stringify(view ?? { error: "Send your API key in the X-API-Key header." }));
+      res.end(JSON.stringify(view ?? { error: "Send your API key in the X-API-Key header, or as Authorization: Bearer <key>." }));
       return;
     }
 

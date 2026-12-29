@@ -193,3 +193,13 @@ test("tool descriptions tell agents live fares need a lead or a key", () => {
     assert.match(TOOLS.find((t) => t.name === name)!.description, /unlock/i, name);
   }
 });
+
+test("the locked answer tells someone who has a key where to send it and how to check it", () => {
+  const ans = gate.lockedAnswer("no_key") as { haveAKey: string };
+  assert.match(ans.haveAKey, /X-API-Key/);
+  assert.match(ans.haveAKey, /Authorization: Bearer <key>/);
+  assert.match(ans.haveAKey, /\?key=<key>/);
+  assert.match(ans.haveAKey, /new conversation/);
+  assert.match(ans.haveAKey, /\/balance/);
+  assert.ok(!JSON.stringify(gate.lockedAnswer("trial_ended")).includes("haveAKey"), "a key that is recognized but ended gets the balance link instead");
+});

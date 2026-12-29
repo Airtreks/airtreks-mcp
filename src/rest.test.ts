@@ -101,3 +101,25 @@ test("an oversized body is refused with 413", async () => {
     http.close();
   }
 });
+
+test("a browser preflight allows the Authorization header, so a Bearer key works from a web page (AIR-1541)", async () => {
+  const { createServer } = await import("node:http");
+  const { handleRest } = await import("./rest.js");
+  const http = createServer((req, res) => {
+    handleRest(req, res, new URL(req.url || "/", "http://localhost")).then((handled) => {
+      if (!handled) { res.writeHead(404); res.end(); }
+    });
+  });
+  await new Promise<void>((r) => http.listen(0, r));
+  try {
+    const port = (http.address() as any).port;
+    const pre = await fetch(`http://127.0.0.1:${port}/api/route_estimate`, { method: "OPTIONS", headers: { origin: "https://example.com", "access-control-request-method": "POST", "access-control-request-headers": "authorization,content-type" } });
+    assert.ok(pre.status < 300, String(pre.status));
+    const allowed = pre.headers.get("access-control-allow-headers") ?? "";
+    assert.match(allowed, /Authorization/i);
+    assert.match(allowed, /X-API-Key/i);
+  } finally {
+    http.closeAllConnections();
+    http.close();
+  }
+});
