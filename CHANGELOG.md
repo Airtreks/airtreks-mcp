@@ -6,6 +6,7 @@
 - **Free live fares are 3 days at 100 searches a day** (was one day, 300 searches), for a key with a confirmed email. Callers with no key get estimates only.
 - **A trip earns the same window.** A key that submits a trip gets 3 days of live fares again, counted from the trip. A trip submitted with no key still goes to a consultant, and the traveler is emailed a link to confirm the address; confirming gives them a key and opens the window. The 24-hour unlock for an unverified conversation is gone.
 - **When the free days end**, the answer says what a search buys in trips (a round-the-world quote is about 67 searches, 1,000 searches about 14 of them) and where to buy.
+- **Every estimate says how to get more.** `route_estimate` now ends, for a caller with no live fares, with `getMore`: change the route and ask again, or submit a valid round-the-world or multi-stop trip with a verified email for a few real fare options with live pricing and seat availability. A caller who can price live gets a `nextStep` pointing at `fare_quote` and `itinerary_quote`.
 - The shared ceiling for all free keys is 1,000 searches a day (was 600).
 
 ### Alliance roster

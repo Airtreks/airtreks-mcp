@@ -16,7 +16,7 @@ const sentLinks: { addr: string; link: string }[] = [];
 setMailer({ isConfigured: () => true, sendConfirmation: async (addr: string, link: string) => { sentLinks.push({ addr, link }); } } as any);
 const gate = await import("./lead-gate.js");
 const { runAsCaller } = await import("./caller.js");
-const { withLeadGate, withLeadMark, TOOLS } = await import("../tools/registry.js");
+const { withLeadGate, withLeadMark, withEstimateNudge, ESTIMATE_GET_MORE, TOOLS } = await import("../tools/registry.js");
 const { classifyOutcome } = await import("./usage.js");
 const { writeJson } = await import("./store.js");
 const { peekSpend, _resetLedgerForTests } = await import("./spend-ledger.js");
@@ -239,4 +239,31 @@ test("the locked answer tells someone who has a key where to send it and how to 
   assert.match(ans.haveAKey, /new conversation/);
   assert.match(ans.haveAKey, /\/balance/);
   assert.ok(!JSON.stringify(gate.lockedAnswer("trial_ended")).includes("haveAKey"), "a key that is recognized but ended gets the balance link instead");
+});
+
+test("an estimate sent to a caller with no live fares says how to get more: change the route, or send a trip with a verified email", async () => {
+  gate._resetLeadGateForTests();
+  const est = withEstimateNudge(fakeTool("route_estimate", () => ({ route: "PDX-LHR", estimate: { low: 600, high: 900 } }), 0));
+  const out: any = await runAsCaller("ip:203.0.113.20", () => est.fn({}));
+  assert.equal(out.estimate.low, 600, "the estimate itself is untouched");
+  assert.equal(out.getMore, ESTIMATE_GET_MORE);
+  assert.match(out.getMore, /changing the route/);
+  assert.match(out.getMore, /round-the-world or multi-stop trip with a verified email/);
+  assert.match(out.getMore, /live pricing, seat availability/);
+  assert.match(out.getMore, /trip_idea_create/);
+  assert.equal(out.nextStep, undefined);
+});
+
+test("a caller who can already price live is pointed at the live tools instead, and an error is left alone", async () => {
+  gate._resetLeadGateForTests();
+  const k = newKey();
+  const est = withEstimateNudge(fakeTool("route_estimate", () => ({ route: "PDX-LHR", estimate: { low: 600, high: 900 } }), 0));
+  const out: any = await runAsCaller(k.key, () => est.fn({}));
+  assert.match(out.nextStep, /fare_quote/);
+  assert.match(out.nextStep, /itinerary_quote/);
+  assert.equal(out.getMore, undefined);
+  const bad = withEstimateNudge(fakeTool("route_estimate", () => ({ error: "nope" }), 0));
+  assert.deepEqual(await runAsCaller("ip:203.0.113.21", () => bad.fn({})), { error: "nope" });
+  const other = withEstimateNudge(fakeTool("plan_route", () => ({ ok: 1 }), 0));
+  assert.deepEqual(await runAsCaller("ip:203.0.113.21", () => other.fn({})), { ok: 1 }, "only route_estimate is touched");
 });

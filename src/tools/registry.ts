@@ -319,6 +319,31 @@ export function withLeadGate(tool: ToolDef): ToolDef {
 }
 
 /**
+ * What an estimate says about getting more. An estimate is where most callers stop, so it ends with
+ * the two ways forward: ask again with a different route, or send a real trip and a verified email
+ * for actual fare options. A caller who can already price live is pointed at the live tools instead.
+ */
+export const ESTIMATE_GET_MORE =
+  "You can get more estimates by changing the route: add or remove a stop, change the order or the cabin, and ask again. To go from a price range to actual fares, submit a valid round-the-world or multi-stop trip with a verified email (trip_idea_create, with the traveler's details and a date for every leg): you get a few real fare options with live pricing, seat availability and more, and AirTreks emails a bookable itinerary.";
+export const ESTIMATE_LIVE_NEXT =
+  "To see actual fares for dates, call fare_quote for one itinerary or itinerary_quote for a whole multi-stop trip.";
+
+export function withEstimateNudge(tool: ToolDef): ToolDef {
+  if (tool.name !== "route_estimate") return tool;
+  const inner = tool.fn;
+  return {
+    ...tool,
+    fn: async (args: any) => {
+      const result = await inner(args);
+      if (!result || typeof result !== "object" || result.error) return result;
+      return liveAccess(currentCaller()).allowed
+        ? { ...result, nextStep: ESTIMATE_LIVE_NEXT }
+        : { ...result, getMore: ESTIMATE_GET_MORE };
+    },
+  };
+}
+
+/**
  * A submitted trip earns the free live-fare window, once the address is confirmed. A caller with a key
  * has a confirmed address already, so its window opens now. A caller with no key is emailed a link to
  * confirm the address; confirming gives them a key and opens the window. Either way the trip itself
@@ -356,4 +381,4 @@ export function withLeadMark(tool: ToolDef): ToolDef {
 }
 
 /** The registry as served: spending tools carry their budget guard and the lead gate. */
-export const TOOLS: ToolDef[] = RAW_TOOLS.map((t) => withLeadMark(withLeadGate(withBudget(t))));
+export const TOOLS: ToolDef[] = RAW_TOOLS.map((t) => withEstimateNudge(withLeadMark(withLeadGate(withBudget(t)))));
