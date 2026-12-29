@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Team notifications
+- Posts to one Slack channel (#mcp) when someone confirms a sign-up, when a trip is sent through MCP (request number and route only), and when a pack or plan sells. A short summary of the day before goes out at 8am Pacific. Set `SLACK_MCP_WEBHOOK_URL` to an incoming webhook for the channel; with it unset nothing is sent. Only `hooks.slack.com` addresses are accepted, a failed post never affects the request, and a flood is capped at 60 messages a day.
+
 ### Taste, then buy
 - **Free live fares are 3 days at 100 searches a day** (was one day, 300 searches), for a key with a confirmed email. Callers with no key get estimates only.
 - **A trip earns the same window.** A key that submits a trip gets 3 days of live fares again, counted from the trip. A trip submitted with no key still goes to a consultant, and the traveler is emailed a link to confirm the address; confirming gives them a key and opens the window. The 24-hour unlock for an unverified conversation is gone.

@@ -4,6 +4,7 @@ import { currentCaller } from "../lib/caller.js";
 import { lookupKey, TRIAL_DAYS } from "../lib/api-keys.js";
 import { TRIAL_SEARCHES_PER_DAY } from "../lib/free-window.js";
 import { sendKeyLink } from "../lib/key-offer.js";
+import { notify, oneLine } from "../lib/notify.js";
 import { liveAccess, lockedAnswer, markLead } from "../lib/lead-gate.js";
 import { payLinks } from "../lib/pay-links.js";
 import { normalizeCode } from "../data/city-aliases.js";
@@ -362,7 +363,12 @@ export function withLeadMark(tool: ToolDef): ToolDef {
         return result;
       }
       const caller = currentCaller();
-      if (caller?.startsWith("at_") && lookupKey(caller)) {
+      const hasKey = !!caller?.startsWith("at_") && !!lookupKey(caller);
+      if (result.success === true && result.tripIdeaId != null) {
+        // The request is in front of the consultants now, and shows in Copilot. This only tells the channel.
+        notify("MCP trip sent: request #" + result.tripIdeaId + (result.route ? ", " + oneLine(String(result.route).replace(/\s*->\s*/g, "-"), 160) : "") + (hasKey ? " (has a key)" : " (no key, emailed a confirm link)"));
+      }
+      if (hasKey && caller) {
         markLead(caller);
         return { ...result, liveFares: `Live fares are on for this key for ${TRIAL_DAYS} days (${TRIAL_SEARCHES_PER_DAY} searches a day). Estimates stay free.` };
       }
