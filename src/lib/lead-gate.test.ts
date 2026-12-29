@@ -247,10 +247,15 @@ test("an estimate sent to a caller with no live fares says how to get more: chan
   const out: any = await runAsCaller("ip:203.0.113.20", () => est.fn({}));
   assert.equal(out.estimate.low, 600, "the estimate itself is untouched");
   assert.equal(out.getMore, ESTIMATE_GET_MORE);
+  assert.match(out.getMore, /free estimate/);
   assert.match(out.getMore, /changing the route/);
+  assert.match(out.getMore, /register for a free key/);
+  assert.match(out.getMore, /100 live searches a day for 3 days/);
   assert.match(out.getMore, /round-the-world or multi-stop trip with a verified email/);
+  assert.match(out.getMore, /trip page in the browser/);
   assert.match(out.getMore, /live pricing, seat availability/);
   assert.match(out.getMore, /trip_idea_create/);
+  assert.match(out.getMore, /buy searches/);
   assert.equal(out.nextStep, undefined);
 });
 

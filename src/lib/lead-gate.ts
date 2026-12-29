@@ -88,7 +88,7 @@ export function lockedAnswer(reason: LockReason) {
       TRIAL_SEARCHES_PER_DAY +
       " live searches a day for " +
       TRIAL_DAYS +
-      ' days: POST https://mcp.airtreks.com/register with {"email": "you@example.com", "name": "Your Name"}; we email a link that a person opens to see the key. Or call trip_idea_create with the traveler\'s details: the first call, with no questionsAnswers, returns the questions to ask. Once it succeeds, AirTreks emails the traveler a bookable itinerary and a link that confirms the address and gives them the same key.',
+      ' days: POST https://mcp.airtreks.com/register with {"email": "you@example.com", "name": "Your Name"}; we email a link that a person opens to see the key. Or call trip_idea_create with the traveler\'s details: the first call, with no questionsAnswers, returns the questions to ask. Once it succeeds, AirTreks emails the traveler a link to their own trip page in the browser, with priced options they can buy, and a link that confirms the address and gives them the same key.',
     planYourTrip: TRIP_PLANNER_URL,
   };
 }

@@ -82,7 +82,7 @@ const RAW_TOOLS: ToolDef[] = [
   {
     name: "trip_idea_create",
     title: "Submit a Trip Request (Consultant Handoff)",
-    description: "Submit the customer's trip to AirTreks as a complete, structured trip request - a human travel consultant takes over from there. Ask the traveler for everything before calling, never guess or fill in defaults: name, email, the cities in order (3-letter IATA codes), a departure date for every leg (the traveler's own dates, never invented; send datesGivenByTraveler true only when they gave them), number of passengers, cabin (economy, premium or business), and their answers to AirTreks' planning questions. Also ask about budget, flexible dates, preferences and anything else the consultant should know. Nothing is submitted until every detail is given: a call that is missing something only returns what is missing (status \"needs_input\"). Call once without questionsAnswers to receive the current planning questions to put to the traveler.",
+    description: "Submit the customer's trip to AirTreks as a complete, structured trip request - a human travel consultant takes over from there, and the traveler is emailed a link to their own trip page in the browser, with priced options they can buy. Ask the traveler for everything before calling, never guess or fill in defaults: name, email, the cities in order (3-letter IATA codes), a departure date for every leg (the traveler's own dates, never invented; send datesGivenByTraveler true only when they gave them), number of passengers, cabin (economy, premium or business), and their answers to AirTreks' planning questions. Also ask about budget, flexible dates, preferences and anything else the consultant should know. Nothing is submitted until every detail is given: a call that is missing something only returns what is missing (status \"needs_input\"). Call once without questionsAnswers to receive the current planning questions to put to the traveler.",
     schema: tripIdeaCreateSchema,
     fn: tripIdeaCreate,
     readOnly: false,
@@ -324,7 +324,7 @@ export function withLeadGate(tool: ToolDef): ToolDef {
  * for actual fare options. A caller who can already price live is pointed at the live tools instead.
  */
 export const ESTIMATE_GET_MORE =
-  "You can get more estimates by changing the route: add or remove a stop, change the order or the cabin, and ask again. To go from a price range to actual fares, submit a valid round-the-world or multi-stop trip with a verified email (trip_idea_create, with the traveler's details and a date for every leg): you get a few real fare options with live pricing, seat availability and more, and AirTreks emails a bookable itinerary.";
+  "This is a free estimate, and you can get more of them by changing the route and asking again. For a taste of live fares, register for a free key (POST https://mcp.airtreks.com/register with an email and name): 100 live searches a day for 3 days. Or submit a valid round-the-world or multi-stop trip with a verified email (trip_idea_create, with the traveler's details and a date for every leg): AirTreks emails the traveler a link to their own trip page in the browser, with a few real fare options, live pricing, seat availability and itineraries they can buy. To keep pricing live after the free days, buy searches.";
 export const ESTIMATE_LIVE_NEXT =
   "To see actual fares for dates, call fare_quote for one itinerary or itinerary_quote for a whole multi-stop trip.";
 
