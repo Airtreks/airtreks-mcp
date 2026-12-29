@@ -21,7 +21,7 @@
 
 import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readJson, writeJson } from "./store.js";
-import { effectiveDailyLimit, listKeys, lookupKey, type ApiKey } from "./api-keys.js";
+import { effectiveDailyLimit, listKeys, lookupKey, normalizeEmail, isPlausibleEmail, type ApiKey } from "./api-keys.js";
 import { payLinks, type PayLink } from "./pay-links.js";
 
 const FILE = "balances.json";
@@ -54,7 +54,9 @@ interface BalanceFile {
   /** Stripe event ids already applied. */
   events: string[];
   /** Subscriptions we have seen start: Stripe subscription id to the key and the searches added each period. */
-  subs: Record<string, { key: string; searches: number }>;
+  subs: Record<string, { key?: string; email?: string; searches: number }>;
+  /** Searches bought by an address that has no key yet. They are added when it confirms its email. */
+  pending: Record<string, Array<{ searches: number; at: string }>>;
   /** Recent credits, for the usage dashboard. */
   credits: CreditRecord[];
   /** Searches taken from balances, per UTC day. */
@@ -71,6 +73,7 @@ function load(): BalanceFile {
     lastPaidAt: f.lastPaidAt ?? {},
     events: f.events ?? [],
     subs: f.subs ?? {},
+    pending: f.pending ?? {},
     credits: f.credits ?? [],
     spentByDay: f.spentByDay ?? {},
   };
@@ -179,11 +182,61 @@ export function packSearches(session: any, packsEnv: string | undefined = proces
 
 const CHECKOUT_EVENTS = new Set(["checkout.session.completed", "checkout.session.async_payment_succeeded"]);
 
+const MAX_PENDING_EMAILS = 2000;
+const MAX_PENDING_PER_EMAIL = 50;
+
+/** The paying customer's email, as Stripe collected it at checkout (payment links always ask). */
+function buyerEmail(obj: any): string {
+  const raw = obj?.customer_details?.email ?? obj?.customer_email ?? "";
+  const e = typeof raw === "string" ? normalizeEmail(raw) : "";
+  return e && isPlausibleEmail(e) ? e : "";
+}
+
+/** The key that belongs to a confirmed email address, if it has one. */
+function findKeyByEmail(email: string): ApiKey | null {
+  if (!email) return null;
+  return listKeys().find((k) => k.enabled && k.tier !== "internal" && normalizeEmail(k.email) === email) ?? null;
+}
+
+/** Record a sale in the numbers the dashboard reads. */
+function recordSale(f: BalanceFile, searches: number, kind: CreditKind, cents: number, nowMs: number) {
+  f.credits.push({ at: new Date(nowMs).toISOString(), kind, searches, cents: Number.isFinite(cents) && cents > 0 ? Math.trunc(cents) : 0 });
+}
+
 /** Add a credit to a key. The caller has already checked the key and the size. */
 function applyCredit(f: BalanceFile, key: string, searches: number, kind: CreditKind, cents: number, nowMs: number) {
   f.balances[key] = (f.balances[key] ?? 0) + searches;
   f.lastPaidAt[key] = new Date(nowMs).toISOString();
-  f.credits.push({ at: new Date(nowMs).toISOString(), kind, searches, cents: Number.isFinite(cents) && cents > 0 ? Math.trunc(cents) : 0 });
+  recordSale(f, searches, kind, cents, nowMs);
+}
+
+/** The buyer has no key yet: hold the searches under their email until they confirm it. False if the holding list is full. */
+function holdForEmail(f: BalanceFile, email: string, searches: number, kind: CreditKind, cents: number, nowMs: number): boolean {
+  const list = f.pending[email] ?? [];
+  if (!f.pending[email] && Object.keys(f.pending).length >= MAX_PENDING_EMAILS) return false;
+  if (list.length >= MAX_PENDING_PER_EMAIL) return false;
+  list.push({ searches, at: new Date(nowMs).toISOString() });
+  f.pending[email] = list;
+  recordSale(f, searches, kind, cents, nowMs);
+  return true;
+}
+
+/**
+ * A person who bought searches before they had a key gets them when their email is confirmed.
+ * Returns how many searches were added to the key.
+ */
+export function claimPendingCredits(key: ApiKey, nowMs: number = Date.now()): number {
+  const f = load();
+  const email = normalizeEmail(key.email);
+  const items = f.pending[email];
+  if (!items?.length) return 0;
+  const total = items.reduce((n, i) => n + i.searches, 0);
+  f.balances[key.key] = (f.balances[key.key] ?? 0) + total;
+  f.lastPaidAt[key.key] = new Date(nowMs).toISOString();
+  delete f.pending[email];
+  save(f);
+  console.log(JSON.stringify({ evt: "pending_claimed", searches: total }));
+  return total;
 }
 
 const validPack = (n: number) => Number.isInteger(n) && n >= 1 && n <= MAX_PACK_SEARCHES;
@@ -232,8 +285,11 @@ export function handleStripeWebhook(
   if (f.events.includes(event.id)) return { status: 200, body: { received: true, duplicate: true } };
 
   const searches = packSearches(session);
-  const rec = typeof session.client_reference_id === "string" ? findKeyById(session.client_reference_id) : null;
-  if (!rec || !validPack(searches)) {
+  // Which key: the public id on the link if it has one, otherwise the key that belongs to the email the buyer
+  // paid with. A buyer with no key yet has their searches held until they confirm that email.
+  const email = buyerEmail(session);
+  const rec = (typeof session.client_reference_id === "string" ? findKeyById(session.client_reference_id) : null) ?? findKeyByEmail(email);
+  if (!validPack(searches) || (!rec && !email)) {
     // Paid but cannot be applied (unknown key, no pack size). Say so in the log so a person can fix it by hand;
     // answer 200 because retrying the same event will not make it work.
     // The link id is logged so a person can add it to STRIPE_PACKS and credit the buyer by hand.
@@ -246,12 +302,20 @@ export function handleStripeWebhook(
   // A subscription link: this first payment adds one period. Remember which key and size the subscription
   // is for, because later renewals arrive as invoices that name only the subscription.
   const isPlan = session.mode === "subscription" && typeof session.subscription === "string";
-  if (isPlan) f.subs[session.subscription] = { key: rec.key, searches };
-  applyCredit(f, rec.key, searches, isPlan ? "plan" : "pack", Number(session.amount_total), nowMs);
+  if (isPlan) f.subs[session.subscription] = { ...(rec ? { key: rec.key } : {}), ...(email ? { email } : {}), searches };
+  const kind: CreditKind = isPlan ? "plan" : "pack";
+  if (rec) {
+    applyCredit(f, rec.key, searches, kind, Number(session.amount_total), nowMs);
+  } else if (!holdForEmail(f, email, searches, kind, Number(session.amount_total), nowMs)) {
+    console.log(JSON.stringify({ evt: "payment_unapplied", event: event.id, reason: "holding list full", searches }));
+    f.events.push(event.id);
+    save(f);
+    return { status: 200, body: { received: true, applied: false } };
+  }
   f.events.push(event.id);
   save(f);
-  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind: isPlan ? "plan" : "pack", searches }));
-  return { status: 200, body: { received: true, applied: true } };
+  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind, searches, held: !rec }));
+  return { status: 200, body: { received: true, applied: true, ...(rec ? {} : { held: true }) } };
 }
 
 /**
@@ -269,17 +333,20 @@ function handleInvoicePaid(event: any, nowMs: number): WebhookResult {
   const subId = invoiceSubscription(inv);
   const sub = subId ? f.subs[subId] : undefined;
   const paidCents = Number(inv.amount_paid);
-  const rec = sub ? listKeys().find((k) => k.enabled && k.key === sub.key) : undefined;
-  if (!sub || !rec || !validPack(sub.searches) || !(paidCents > 0)) {
+  // The subscription's key, or if that key is gone or never existed, the key that belongs to its email.
+  const subEmail = sub?.email ?? "";
+  const rec = (sub?.key ? listKeys().find((k) => k.enabled && k.key === sub.key) : undefined) ?? findKeyByEmail(subEmail) ?? undefined;
+  if (!sub || !validPack(sub.searches) || !(paidCents > 0) || (!rec && !subEmail)) {
     console.log(JSON.stringify({ evt: "renewal_unapplied", event: event.id, subscription: subId, known: !!sub, keyEnabled: !!rec, paidCents: Number.isFinite(paidCents) ? paidCents : null }));
     f.events.push(event.id);
     save(f);
     return { status: 200, body: { received: true, applied: false } };
   }
-  applyCredit(f, rec.key, sub.searches, "renewal", paidCents, nowMs);
+  if (rec) applyCredit(f, rec.key, sub.searches, "renewal", paidCents, nowMs);
+  else holdForEmail(f, subEmail, sub.searches, "renewal", paidCents, nowMs);
   f.events.push(event.id);
   save(f);
-  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind: "renewal", searches: sub.searches }));
+  console.log(JSON.stringify({ evt: "payment_applied", event: event.id, kind: "renewal", searches: sub.searches, held: !rec }));
   return { status: 200, body: { received: true, applied: true } };
 }
 
@@ -310,6 +377,9 @@ export function getBillingStats() {
     outstandingSearches: balances.reduce((a, b) => a + b, 0),
     keysWithBalance: balances.length,
     subscriptions: Object.keys(f.subs).length,
+    /** Searches paid for by people who have not confirmed an email yet, and how many people. */
+    pendingSearches: Object.values(f.pending).flat().reduce((n, i) => n + i.searches, 0),
+    pendingBuyers: Object.keys(f.pending).length,
   };
 }
 
@@ -343,5 +413,5 @@ export function balanceView(
 
 /** Test seam. */
 export function _resetBillingForTests() {
-  writeJson(FILE, { balances: {}, lastPaidAt: {}, events: [], subs: {}, credits: [], spentByDay: {} });
+  writeJson(FILE, { balances: {}, lastPaidAt: {}, events: [], subs: {}, pending: {}, credits: [], spentByDay: {} });
 }

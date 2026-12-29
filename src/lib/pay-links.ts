@@ -13,15 +13,15 @@ export interface PayLink {
 }
 
 export const DEFAULT_PAY_LINKS: PayLink[] = [
-  { label: "1,000 searches, $25 one time", url: "https://buy.stripe.com/7sYcN5bEjdV3gOceGXgnK01" },
-  { label: "5,000 searches, $125 one time", url: "https://buy.stripe.com/eVqcN56jZdV32Xm7evgnK02" },
-  { label: "20,000 searches, $500 one time", url: "https://buy.stripe.com/7sYaEX7o38AJeG48izgnK03" },
-  { label: "1,000 searches a month, $25 a month", url: "https://buy.stripe.com/28EfZhcIng3bbtS42jgnK04" },
-  { label: "5,000 searches a month, $125 a month", url: "https://buy.stripe.com/dRm5kD7o3dV32XmfL1gnK05" },
-  { label: "20,000 searches a month, $500 a month", url: "https://buy.stripe.com/dRm4gz0ZFbMVapO0Q7gnK06" },
-  { label: "12,000 searches a year, $240 a year (1,000 a month)", url: "https://buy.stripe.com/aFa8wPcIn9EN8hGdCTgnK07" },
-  { label: "60,000 searches a year, $1,200 a year (5,000 a month)", url: "https://buy.stripe.com/eVqeVdcIncQZ69y6argnK08" },
-  { label: "240,000 searches a year, $4,800 a year (20,000 a month)", url: "https://buy.stripe.com/6oUbJ1cIn04d1Ti2YfgnK09" },
+  { label: "1,000 searches, $29 one time", url: "https://buy.stripe.com/eVq8wP37NeZ72Xm7evgnK0a" },
+  { label: "5,000 searches, $137.50 one time", url: "https://buy.stripe.com/7sYcN5bEjeZ7btSfL1gnK0b" },
+  { label: "20,000 searches, $500 one time", url: "https://buy.stripe.com/bJedR95fVcQZdC0eGXgnK0c" },
+  { label: "1,100 searches a month (1,000 plus a 10% bonus), $29 a month", url: "https://buy.stripe.com/6oU28rbEj6sBcxWaqHgnK0d" },
+  { label: "5,500 searches a month (5,000 plus a 10% bonus), $137.50 a month", url: "https://buy.stripe.com/5kQ9ATeQvg3b1TibuLgnK0e" },
+  { label: "22,000 searches a month (20,000 plus a 10% bonus), $500 a month", url: "https://buy.stripe.com/aFa5kDcIncQZeG47evgnK0f" },
+  { label: "12,000 searches a year, $252 a year (1,000 a month)", url: "https://buy.stripe.com/fZu28rdMrg3beG42YfgnK0g" },
+  { label: "60,000 searches a year, $1,200 a year (5,000 a month)", url: "https://buy.stripe.com/cNi7sL9wbeZ7btS6argnK0h" },
+  { label: "240,000 searches a year, $4,560 a year (20,000 a month)", url: "https://buy.stripe.com/8x28wP23J18h55u56ngnK0i" },
 ];
 
 /** PAY_LINKS from the environment when it is a valid list of Stripe links, otherwise the built-in list. */

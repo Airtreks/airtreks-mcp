@@ -24,7 +24,7 @@ const PKG_VERSION: string = JSON.parse(
   readFileSync(new URL("../package.json", import.meta.url), "utf-8")
 ).version || "0.0.0";
 import { trackRequest, trackToolCall, trackError, trackRateLimitHit, getStats } from "./lib/stats.js";
-import { handleStripeWebhook, balanceView, requestLimitFor } from "./lib/billing.js";
+import { handleStripeWebhook, balanceView, requestLimitFor, claimPendingCredits } from "./lib/billing.js";
 import { lookupKey, registerKey, registerSelfServeKey, trialEnded, isPlausibleEmail, createInternalKey, listKeys, revokeKey, revokeKeysByEmail, apiKeyFromRequest } from "./lib/api-keys.js";
 import { safeEqual } from "./lib/secure.js";
 import { checkAdmin, weakSecretWarning } from "./lib/admin-auth.js";
@@ -203,7 +203,9 @@ async function startHttp() {
       const issued = issueVerifiedKey(payload.email, payload.name, takeNotes(payload.email));
       if (!issued) return page(409, messagePage("This address already has a key", "It was issued by AirTreks directly. Email partnerships@airtreks.com if you need help with it."));
       console.log(JSON.stringify({ evt: "register_confirmed", existing: issued.existing }));
-      return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing));
+      // Searches bought before this address had a key are added now.
+      const bought = claimPendingCredits(issued.key);
+      return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing, bought));
     }
 
     // The form people use to ask for a key. It posts to the same endpoint as the API.

@@ -53,7 +53,7 @@ export function confirmPage(token: string): string {
 <form method="post" action="/register/confirm"><input type="hidden" name="token" value="${escapeHtml(token)}"><button type="submit">Show my key</button></form>`);
 }
 
-export function keyPage(key: string, freeUntil: string | undefined, existing: boolean): string {
+export function keyPage(key: string, freeUntil: string | undefined, existing: boolean, bought: number = 0): string {
   const claudeCode = `claude mcp add --transport http airtreks https://mcp.airtreks.com/mcp --header "X-API-Key: ${key}"`;
   const cursor = `{ "mcpServers": { "airtreks": { "url": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${key}" } } } }`;
   const gemini = `{ "mcpServers": { "airtreks": { "httpUrl": "https://mcp.airtreks.com/mcp", "headers": { "X-API-Key": "${key}" } } } }`;
@@ -62,6 +62,7 @@ export function keyPage(key: string, freeUntil: string | undefined, existing: bo
   return shell("Your AirTreks MCP key", `<h1>Your AirTreks MCP key</h1>
 ${codeBlock(key)}
 <p>${existing ? "You already had a key for this address, so this is the same one." : "Copy it now and keep it private. It is shown once."}</p>
+${bought > 0 ? `<p><strong>The ${bought.toLocaleString("en-US")} searches you bought are on this key.</strong></p>` : ""}
 
 <h2>Connect it</h2>
 <p>Use a header when your app lets you set one. Apps that only take an address (Claude.ai, ChatGPT and others) use the address form.</p>

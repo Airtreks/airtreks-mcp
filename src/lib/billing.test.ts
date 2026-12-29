@@ -569,3 +569,122 @@ function endTrialOf(key: string) {
   store.keys.find((k: any) => k.key === key).trialEndsAt = new Date(Date.now() - 1000).toISOString();
   writeFileSync(path, JSON.stringify(store));
 }
+
+// ---------------------------------------------------------------------------
+// Buying by email: no key needed to start (AIR-1541)
+// ---------------------------------------------------------------------------
+
+function paidBy(eventId: string, email: string, searches: number, extra: Record<string, unknown> = {}) {
+  return JSON.stringify({
+    id: eventId,
+    type: "checkout.session.completed",
+    data: { object: { payment_status: "paid", customer_details: { email }, metadata: { searches: String(searches) }, amount_total: searches * 2.5, ...extra } },
+  });
+}
+
+test("a purchase with no key id goes to the key that belongs to the email the buyer paid with", () => {
+  const { rec } = newKey();
+  const out = deliver(paidBy("evt_mail1", rec.email.toUpperCase(), 1000));
+  assert.equal(out.body.applied, true);
+  assert.equal(out.body.held, undefined);
+  assert.equal(billing.balanceOf(rec.key), 1000);
+});
+
+test("the key id on the link wins over the email", () => {
+  const a = newKey();
+  const b = newKey();
+  deliver(paidBy("evt_mail2", b.rec.email, 500, { client_reference_id: a.keyId }));
+  assert.equal(billing.balanceOf(a.rec.key), 500);
+  assert.equal(billing.balanceOf(b.rec.key), 0);
+});
+
+test("a buyer with no key has their searches held, and they arrive when the email is confirmed", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  billing._resetBillingForTests();
+  const out = deliver(paidBy("evt_hold1", "Newbuyer@Example.com", 5000));
+  assert.equal(out.status, 200);
+  assert.equal(out.body.applied, true);
+  assert.equal(out.body.held, true);
+  const stats = billing.getBillingStats();
+  assert.equal(stats.pendingSearches, 5000);
+  assert.equal(stats.pendingBuyers, 1);
+  assert.equal(stats.days[0].packs, 1, "the sale counts the day it was paid");
+
+  deliver(paidBy("evt_hold2", "newbuyer@example.com", 1000));
+  assert.equal(billing.getBillingStats().pendingSearches, 6000, "a second purchase adds to what is held");
+
+  const issued = issueVerifiedKey("newbuyer@example.com", "New Buyer")!;
+  assert.equal(billing.balanceOf(issued.key.key), 0, "nothing is on the key until it is claimed");
+  assert.equal(billing.claimPendingCredits(issued.key), 6000);
+  assert.equal(billing.balanceOf(issued.key.key), 6000);
+  assert.equal(billing.claimPendingCredits(issued.key), 0, "claimed once");
+  assert.equal(billing.getBillingStats().pendingSearches, 0);
+});
+
+test("a buyer who registers first is credited at once, by email", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  const issued = issueVerifiedKey("registersfirst@example.com", "Reg First")!;
+  const out = deliver(paidBy("evt_first1", "registersfirst@example.com", 1000));
+  assert.equal(out.body.held, undefined);
+  assert.equal(billing.balanceOf(issued.key.key), 1000);
+});
+
+test("a paid purchase with no key id and no usable email is not applied", () => {
+  for (const [i, extra] of [[1, { customer_details: {} }], [2, { customer_details: { email: "nope" } }], [3, { customer_details: { email: ["a@example.com"] } }]] as const) {
+    const raw = JSON.stringify({ id: `evt_noemail${i}`, type: "checkout.session.completed", data: { object: { payment_status: "paid", metadata: { searches: "100" }, ...extra } } });
+    assert.equal(deliver(raw).body.applied, false, String(i));
+  }
+});
+
+test("a purchase delivered twice is held once", () => {
+  billing._resetBillingForTests();
+  const raw = paidBy("evt_hold_twice", "twice@example.com", 1000);
+  deliver(raw);
+  assert.equal(deliver(raw).body.duplicate, true);
+  assert.equal(billing.getBillingStats().pendingSearches, 1000);
+});
+
+test("a revoked key is not credited by email: the searches wait for the next key", async () => {
+  const { revokeKey, issueVerifiedKey } = await import("./api-keys.js");
+  billing._resetBillingForTests();
+  const old = issueVerifiedKey("revoked-buyer@example.com", "R")!;
+  revokeKey(old.key.key);
+  deliver(paidBy("evt_revoked_mail", "revoked-buyer@example.com", 1000));
+  assert.equal(billing.balanceOf(old.key.key), 0);
+  assert.equal(billing.getBillingStats().pendingSearches, 1000);
+});
+
+test("a plan bought before there is a key is held, and its renewals follow the email", async () => {
+  const { issueVerifiedKey } = await import("./api-keys.js");
+  billing._resetBillingForTests();
+  const start = JSON.stringify({
+    id: "evt_plan_mail", type: "checkout.session.completed",
+    data: { object: { mode: "subscription", subscription: "sub_mail", payment_status: "paid", customer_details: { email: "planbuyer@example.com" }, amount_total: 2500, metadata: { searches: "1000" } } },
+  });
+  assert.equal(deliver(start).body.held, true);
+  const renewal = (id: string) => JSON.stringify({ id, type: "invoice.paid", data: { object: { billing_reason: "subscription_cycle", subscription: "sub_mail", amount_paid: 2500 } } });
+  // a renewal before the buyer confirms is held too
+  assert.equal(deliver(renewal("evt_renew_a")).body.applied, true);
+  assert.equal(billing.getBillingStats().pendingSearches, 2000);
+  // the buyer confirms: everything held arrives
+  const issued = issueVerifiedKey("planbuyer@example.com", "P")!;
+  assert.equal(billing.claimPendingCredits(issued.key), 2000);
+  // the next renewal goes straight to their key
+  deliver(renewal("evt_renew_b"));
+  assert.equal(billing.balanceOf(issued.key.key), 3000);
+  assert.equal(billing.getBillingStats().pendingSearches, 0);
+});
+
+test("the holding list has a limit", () => {
+  billing._resetBillingForTests();
+  let heldOk = 0;
+  for (let i = 0; i < 60; i++) if (deliver(paidBy(`evt_cap_${i}`, "capped@example.com", 10)).body.applied === true) heldOk++;
+  assert.equal(heldOk, 50, "at most 50 purchases are held for one address");
+});
+
+test("the key page says how many searches the buyer already has on it", async () => {
+  const { keyPage } = await import("../key-pages.js");
+  const key = "at_" + "f".repeat(48);
+  assert.match(keyPage(key, undefined, false, 6000), /The 6,000 searches you bought are on this key/);
+  assert.ok(!/searches you bought/.test(keyPage(key, undefined, false)));
+});
