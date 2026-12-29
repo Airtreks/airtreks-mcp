@@ -3,10 +3,10 @@ import assert from "node:assert/strict";
 import { registerLimitFor, REGISTER_LIMIT_PER_IP, REGISTER_LIMIT_PER_PLATFORM_IP } from "./register-limit.js";
 import { checkRateLimit } from "./rate-limit.js";
 
-test("an ordinary address may register one key a day", () => {
-  assert.equal(REGISTER_LIMIT_PER_IP, 1);
-  assert.equal(registerLimitFor("203.0.113.50"), 1);
-  assert.equal(registerLimitFor("unknown"), 1);
+test("an ordinary address may try five times a day, enough to fix a typo or retry a lost email", () => {
+  assert.equal(REGISTER_LIMIT_PER_IP, 5);
+  assert.equal(registerLimitFor("203.0.113.50"), 5);
+  assert.equal(registerLimitFor("unknown"), 5);
 });
 
 test("a known AI platform's shared range gets a larger allowance", () => {
@@ -14,9 +14,9 @@ test("a known AI platform's shared range gets a larger allowance", () => {
   assert.ok(REGISTER_LIMIT_PER_PLATFORM_IP > REGISTER_LIMIT_PER_IP);
 });
 
-test("the second registration from one address is refused, a different address is not", () => {
+test("the sixth attempt from one address is refused, a different address is not", () => {
   const a = "198.51.100.77";
-  assert.equal(checkRateLimit(`register:${a}`, registerLimitFor(a)).allowed, true);
+  for (let i = 0; i < 5; i++) assert.equal(checkRateLimit(`register:${a}`, registerLimitFor(a)).allowed, true, `attempt ${i + 1}`);
   assert.equal(checkRateLimit(`register:${a}`, registerLimitFor(a)).allowed, false);
   assert.equal(checkRateLimit("register:198.51.100.78", registerLimitFor("198.51.100.78")).allowed, true);
 });
