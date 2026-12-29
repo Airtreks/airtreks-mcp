@@ -14,7 +14,7 @@ import { registerLimitFor } from "./lib/register-limit.js";
 import { getMailer } from "./lib/mailer.js";
 import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken } from "./lib/key-confirm.js";
 import { issueVerifiedKey, normalizeEmail } from "./lib/api-keys.js";
-import { confirmPage, keyPage, messagePage } from "./key-pages.js";
+import { confirmPage, keyPage, messagePage, registerPage } from "./key-pages.js";
 import { createHash } from "node:crypto";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
@@ -206,9 +206,33 @@ async function startHttp() {
       return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing));
     }
 
+    // The form people use to ask for a key. It posts to the same endpoint as the API.
+    if (url.pathname === "/register" && req.method === "GET") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+      res.end(registerPage());
+      return;
+    }
+
     // Register endpoint — get an API key
     if (url.pathname === "/register" && req.method === "POST") {
       const regSecret = process.env.REGISTER_SECRET || "";
+      // A browser form posts url-encoded fields and wants a page back; the API posts JSON and gets JSON.
+      // For a form, every answer below is turned into a small page here, and the partner secret is never read.
+      const isForm = String(req.headers["content-type"] || "").toLowerCase().startsWith("application/x-www-form-urlencoded");
+      if (isForm) {
+        const head = res.writeHead.bind(res);
+        const finish = res.end.bind(res);
+        let formStatus = 200;
+        (res as any).writeHead = (code: number) => {
+          formStatus = code;
+          return head(code, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" });
+        };
+        (res as any).end = (chunk?: any) => {
+          let text = "";
+          try { const j = JSON.parse(String(chunk)); text = String(j.message || j.error || ""); } catch { /* keep empty */ }
+          return finish(messagePage(formStatus === 202 ? "Check your email" : "We could not send that", text));
+        };
+      }
       const regIp = (req.headers["x-forwarded-for"] as string)?.split(",")[0]?.trim() || req.socket.remoteAddress || "unknown";
       const regRl = checkRateLimit(`register:${regIp}`, registerLimitFor(regIp));
       if (!regRl.allowed) {
@@ -227,7 +251,9 @@ async function startHttp() {
         }
       }
       try {
-        const { email, name, secret } = JSON.parse(body);
+        const parsed: any = isForm ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body);
+        if (isForm) delete parsed.secret;
+        const { email, name, secret } = parsed;
         if (!email || typeof email !== "string" || email.length > 254 || (name !== undefined && typeof name !== "string")) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "email is required" }));

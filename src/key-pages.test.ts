@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { escapeHtml, confirmPage, keyPage, messagePage, confirmEmail } from "./key-pages.js";
+import { escapeHtml, confirmPage, keyPage, messagePage, confirmEmail, registerPage } from "./key-pages.js";
 
 test("escapeHtml neutralizes markup and quotes", () => {
   assert.equal(escapeHtml(`<img src=x onerror="a()">'&`), "&lt;img src=x onerror=&quot;a()&quot;&gt;&#39;&amp;");
@@ -64,4 +64,15 @@ test("the key page covers Claude Code, Cursor, Gemini CLI, address-only apps (Cl
   assert.match(html, /mcp\.airtreks\.com\/mcp\?key=at_c+/);
   assert.match(html, /"type": "mcp"[^]*"server_url"/);
   assert.match(html, /Treat it like a password/);
+});
+
+test("the register page is a form that posts an email (and an optional name) to /register", () => {
+  const html = registerPage();
+  assert.match(html, /<form method="post" action="\/register">/);
+  assert.match(html, /<input type="email" name="email" required/);
+  assert.match(html, /name="name"/);
+  assert.match(html, /href="\/privacy"/);
+  assert.match(html, /href="\/terms"/);
+  assert.match(html, /free for one day/i);
+  assert.ok(!/name="secret"/.test(html), "the partner secret is never asked for");
 });

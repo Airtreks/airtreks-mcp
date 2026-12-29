@@ -14,6 +14,17 @@ h2{font-size:1.1em;margin-top:1.8em}code,pre{background:#f4f4f4;border-radius:4p
 button{font-size:1em;padding:10px 18px;border:0;border-radius:6px;background:#1a5fb4;color:#fff;cursor:pointer}</style>
 </head><body>${body}</body></html>`;
 
+export function registerPage(): string {
+  return shell("Get an AirTreks MCP key", `<h1>Get an AirTreks MCP key</h1>
+<p>A key lets an AI assistant price trips with live fares through the AirTreks MCP server. It is free for one day; after that you can buy searches, or just ask the assistant to send your trip to AirTreks.</p>
+<p>Enter your email. We send a link there; open it and press the button to see your key. We use your address only to confirm it and to tell you about your key. See the <a href="/privacy">privacy policy</a> and the <a href="/terms">terms</a>.</p>
+<form method="post" action="/register">
+<p><label>Email<br><input type="email" name="email" required maxlength="254" autocomplete="email" style="width:100%;padding:8px;font-size:1em"></label></p>
+<p><label>Name (optional)<br><input type="text" name="name" maxlength="100" autocomplete="name" style="width:100%;padding:8px;font-size:1em"></label></p>
+<button type="submit">Email me the link</button>
+</form>`);
+}
+
 export function confirmPage(token: string): string {
   return shell("Get your AirTreks MCP key", `<h1>Get your AirTreks MCP key</h1>
 <p>Your email address is confirmed. Press the button to see your key. It is shown once, so copy it somewhere safe.</p>
