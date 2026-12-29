@@ -64,7 +64,7 @@ export async function executeRestTool(name: string, args: unknown, hasApiKey: bo
       status: 401,
       body: {
         error: `'${name}' requires an API key. Include header: X-API-Key: <key>`,
-        register: `POST ${HOST}/register with {"email": "you@example.com"}`,
+        register: `POST ${HOST}/register with {"email": "you@example.com", "name": "Your Name"}`,
       },
     };
   }
@@ -217,7 +217,7 @@ export async function handleRest(req: IncomingMessage, res: ServerResponse, url:
       error: "Rate limit exceeded",
       limit: rl.limit,
       resetAt: new Date(rl.resetAt).toISOString(),
-      register: keyRecord ? undefined : `POST ${HOST}/register with {"email": "you@example.com"}`,
+      register: keyRecord ? undefined : `POST ${HOST}/register with {"email": "you@example.com", "name": "Your Name"}`,
     }));
     return true;
   }

@@ -12,9 +12,9 @@ import { checkRateLimit, peekRateLimit, getRateLimitHeaders } from "./lib/rate-l
 import { matchPlatform, refreshOpenAIRanges, PLATFORM_SESSION_DAILY_LIMIT } from "./lib/cidr.js";
 import { registerLimitFor } from "./lib/register-limit.js";
 import { getMailer } from "./lib/mailer.js";
-import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken } from "./lib/key-confirm.js";
+import { confirmSecret, signConfirmToken, verifyConfirmToken, consumeConfirmToken, rememberNotes, takeNotes, cleanText } from "./lib/key-confirm.js";
 import { issueVerifiedKey, normalizeEmail } from "./lib/api-keys.js";
-import { confirmPage, keyPage, messagePage, registerPage } from "./key-pages.js";
+import { confirmPage, keyPage, messagePage, registerPage, PAGE_CSP } from "./key-pages.js";
 import { createHash } from "node:crypto";
 import { PRIVACY_HTML } from "./privacy.js";
 import { TERMS_HTML } from "./terms.js";
@@ -180,7 +180,7 @@ async function startHttp() {
     // Opening the link only shows a button, so a mail scanner that fetches the link cannot use it up.
     if (url.pathname === "/register/confirm" && (req.method === "GET" || req.method === "POST")) {
       const page = (status: number, html: string) => {
-        res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+        res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP });
         res.end(html);
       };
       const secretForLinks = confirmSecret();
@@ -200,7 +200,7 @@ async function startHttp() {
       }
       const payload = consumeConfirmToken(new URLSearchParams(raw).get("token"), secretForLinks);
       if (!payload) return page(400, messagePage("This link has expired", "Links work for 15 minutes and once. Register again to get a new one."));
-      const issued = issueVerifiedKey(payload.email, payload.name);
+      const issued = issueVerifiedKey(payload.email, payload.name, takeNotes(payload.email));
       if (!issued) return page(409, messagePage("This address already has a key", "It was issued by AirTreks directly. Email partnerships@airtreks.com if you need help with it."));
       console.log(JSON.stringify({ evt: "register_confirmed", existing: issued.existing }));
       return page(200, keyPage(issued.key.key, issued.key.trialEndsAt, issued.existing));
@@ -208,7 +208,7 @@ async function startHttp() {
 
     // The form people use to ask for a key. It posts to the same endpoint as the API.
     if (url.pathname === "/register" && req.method === "GET") {
-      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; form-action 'self'" });
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP });
       res.end(registerPage());
       return;
     }
@@ -225,7 +225,7 @@ async function startHttp() {
         let formStatus = 200;
         (res as any).writeHead = (code: number) => {
           formStatus = code;
-          return head(code, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'" });
+          return head(code, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store", "Content-Security-Policy": PAGE_CSP });
         };
         (res as any).end = (chunk?: any) => {
           let text = "";
@@ -253,7 +253,7 @@ async function startHttp() {
       try {
         const parsed: any = isForm ? Object.fromEntries(new URLSearchParams(body)) : JSON.parse(body);
         if (isForm) delete parsed.secret;
-        const { email, name, secret } = parsed;
+        const { email, name, secret, notes } = parsed;
         if (!email || typeof email !== "string" || email.length > 254 || (name !== undefined && typeof name !== "string")) {
           res.writeHead(400, { "Content-Type": "application/json" });
           res.end(JSON.stringify({ error: "email is required" }));
@@ -274,6 +274,13 @@ async function startHttp() {
             res.end(JSON.stringify({ error: "That does not look like an email address." }));
             return;
           }
+          // A name is required, and what they are trying to accomplish is welcome (AIR-1541).
+          const personName = cleanText(name, 100);
+          if (!personName) {
+            res.writeHead(400, { "Content-Type": "application/json" });
+            res.end(JSON.stringify({ error: "A name is required. Send {\"email\": \"you@example.com\", \"name\": \"Your Name\"}, and optionally \"notes\": what you are trying to accomplish." }));
+            return;
+          }
           // The address must be proved before it gets a key (AIR-1541): a signed link is emailed and the key
           // is shown only on the page it opens. Never skipped: with no mail sender or secret this refuses.
           const secretForLinks = confirmSecret();
@@ -291,7 +298,8 @@ async function startHttp() {
             return;
           }
           const base = (process.env.PUBLIC_BASE_URL || "https://mcp.airtreks.com").replace(/\/+$/, "");
-          const link = `${base}/register/confirm?token=${signConfirmToken(addr, (name || "").slice(0, 100), secretForLinks)}`;
+          const link = `${base}/register/confirm?token=${signConfirmToken(addr, personName, secretForLinks)}`;
+          rememberNotes(addr, cleanText(notes, 500));
           try {
             await getMailer().sendConfirmation(addr, link);
           } catch {
