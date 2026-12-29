@@ -171,13 +171,20 @@ export function createInternalKey(name: string): ApiKey {
 }
 
 /**
- * The API key presented by a request: the X-API-Key header, or a ?key=
+ * The API key presented by a request: the X-API-Key header, an
+ * "Authorization: Bearer <key>" header (what most agent clients send), or a ?key=
  * query parameter. Hosted clients that can't set headers on an MCP endpoint
  * — notably claude.ai connectors — can only pass it in the URL.
+ * A Bearer token that is not shaped like one of our keys (an OAuth token for something else, say) is ignored.
  */
 export function apiKeyFromRequest(headers: Record<string, unknown>, url: URL): string {
   const header = headers["x-api-key"];
   if (typeof header === "string" && header.trim() !== "") return header.trim();
+  const auth = headers["authorization"];
+  if (typeof auth === "string") {
+    const m = auth.match(/^\s*bearer\s+(at_[A-Za-z0-9_-]{8,200})\s*$/i);
+    if (m) return m[1];
+  }
   return (url.searchParams.get("key") || "").trim();
 }
 

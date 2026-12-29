@@ -17,7 +17,7 @@ const HOST = "https://mcp.airtreks.com";
 const CORS_HEADERS = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Methods": "GET, POST, OPTIONS",
-  "Access-Control-Allow-Headers": "Content-Type, X-API-Key",
+  "Access-Control-Allow-Headers": "Content-Type, X-API-Key, Authorization",
 };
 
 /**
@@ -63,7 +63,7 @@ export async function executeRestTool(name: string, args: unknown, hasApiKey: bo
     return {
       status: 401,
       body: {
-        error: `'${name}' requires an API key. Include header: X-API-Key: <key>`,
+        error: `'${name}' requires an API key. Include header: X-API-Key: <key> (or Authorization: Bearer <key>)`,
         register: `POST ${HOST}/register with {"email": "you@example.com", "name": "Your Name"}`,
       },
     };
