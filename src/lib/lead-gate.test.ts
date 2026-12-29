@@ -272,3 +272,27 @@ test("a caller who can already price live is pointed at the live tools instead, 
   const other = withEstimateNudge(fakeTool("plan_route", () => ({ ok: 1 }), 0));
   assert.deepEqual(await runAsCaller("ip:203.0.113.21", () => other.fn({})), { ok: 1 }, "only route_estimate is touched");
 });
+
+test("a trip sent through MCP tells the channel, with no name or email in it", async () => {
+  const { setNotifier, _resetNotifyForTests } = await import("./notify.js");
+  const told: string[] = [];
+  setNotifier({ isConfigured: () => true, send: async (t: string) => { told.push(t); } });
+  try {
+    gate._resetLeadGateForTests();
+    const submit = withLeadMark(fakeTool("trip_idea_create", () => ({ success: true, tripIdeaId: 4321, route: "PDX -> LHR -> PDX" }), 0));
+    await runAsCaller(SESSION(), () => submit.fn({ email: "private@example.com", name: "Pat Private" }));
+    const k = newKey();
+    await runAsCaller(k.key, () => submit.fn({ email: "private2@example.com", name: "Pat Two" }));
+    // A call that only asked questions is not a trip.
+    const asks = withLeadMark(fakeTool("trip_idea_create", () => ({ status: "needs_input", questions: [] }), 0));
+    await runAsCaller(SESSION(), () => asks.fn({ email: "q@example.com", name: "Q" }));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.deepEqual(told, [
+      "MCP trip sent: request #4321, PDX-LHR-PDX (no key, emailed a confirm link)",
+      "MCP trip sent: request #4321, PDX-LHR-PDX (has a key)",
+    ]);
+    assert.ok(!told.join(" ").includes("@"));
+  } finally {
+    _resetNotifyForTests();
+  }
+});

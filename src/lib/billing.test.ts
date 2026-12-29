@@ -688,3 +688,29 @@ test("the key page says how many searches the buyer already has on it", async ()
   assert.match(keyPage(key, undefined, false, 6000), /The 6,000 searches you bought are on this key/);
   assert.ok(!/searches you bought/.test(keyPage(key, undefined, false)));
 });
+
+// ---------------------------------------------------------------------------
+// The team is told about each sale
+// ---------------------------------------------------------------------------
+
+test("a sale tells the channel what sold and who bought it, and a held sale says there is no key yet", async () => {
+  const { setNotifier } = await import("./notify.js");
+  const told: string[] = [];
+  setNotifier({ isConfigured: () => true, send: async (t: string) => { told.push(t); } });
+  try {
+    const { rec } = newKey();
+    deliver(paidBy("evt_tell1", rec.email, 1000));
+    deliver(paidBy("evt_tell2", "nokeyyet@example.com", 5000));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(told.length, 2);
+    assert.match(told[0], /^Pack sold: 1,000 searches, \$25\.00 \(buyer\d+@example\.com\)$/);
+    assert.match(told[1], /^Pack sold: 5,000 searches, \$125\.00 \(nokeyyet@example\.com, no key yet\)$/);
+    // A duplicate delivery of the same event is not a second sale, so it is not announced twice.
+    deliver(paidBy("evt_tell1", rec.email, 1000));
+    await new Promise((r) => setTimeout(r, 5));
+    assert.equal(told.length, 2);
+  } finally {
+    const { _resetNotifyForTests } = await import("./notify.js");
+    _resetNotifyForTests();
+  }
+});

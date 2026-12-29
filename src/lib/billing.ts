@@ -23,6 +23,7 @@ import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { readJson, writeJson } from "./store.js";
 import { effectiveDailyLimit, listKeys, lookupKey, normalizeEmail, isPlausibleEmail, type ApiKey } from "./api-keys.js";
 import { payLinks, type PayLink } from "./pay-links.js";
+import { notify, oneLine } from "./notify.js";
 
 const FILE = "balances.json";
 
@@ -199,15 +200,18 @@ function findKeyByEmail(email: string): ApiKey | null {
 }
 
 /** Record a sale in the numbers the dashboard reads. */
-function recordSale(f: BalanceFile, searches: number, kind: CreditKind, cents: number, nowMs: number) {
-  f.credits.push({ at: new Date(nowMs).toISOString(), kind, searches, cents: Number.isFinite(cents) && cents > 0 ? Math.trunc(cents) : 0 });
+function recordSale(f: BalanceFile, searches: number, kind: CreditKind, cents: number, nowMs: number, buyer: string = "") {
+  const paid = Number.isFinite(cents) && cents > 0 ? Math.trunc(cents) : 0;
+  f.credits.push({ at: new Date(nowMs).toISOString(), kind, searches, cents: paid });
+  const what = kind === "pack" ? "Pack sold" : kind === "plan" ? "Plan started" : "Plan renewed";
+  notify(what + ": " + searches.toLocaleString("en-US") + " searches, $" + (paid / 100).toFixed(2) + (buyer ? " (" + oneLine(buyer, 120) + ")" : ""));
 }
 
 /** Add a credit to a key. The caller has already checked the key and the size. */
 function applyCredit(f: BalanceFile, key: string, searches: number, kind: CreditKind, cents: number, nowMs: number) {
   f.balances[key] = (f.balances[key] ?? 0) + searches;
   f.lastPaidAt[key] = new Date(nowMs).toISOString();
-  recordSale(f, searches, kind, cents, nowMs);
+  recordSale(f, searches, kind, cents, nowMs, lookupKey(key)?.email ?? "");
 }
 
 /** The buyer has no key yet: hold the searches under their email until they confirm it. False if the holding list is full. */
@@ -217,7 +221,7 @@ function holdForEmail(f: BalanceFile, email: string, searches: number, kind: Cre
   if (list.length >= MAX_PENDING_PER_EMAIL) return false;
   list.push({ searches, at: new Date(nowMs).toISOString() });
   f.pending[email] = list;
-  recordSale(f, searches, kind, cents, nowMs);
+  recordSale(f, searches, kind, cents, nowMs, email + ", no key yet");
   return true;
 }
 

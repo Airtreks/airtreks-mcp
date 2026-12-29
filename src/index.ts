@@ -13,6 +13,8 @@ import { matchPlatform, refreshOpenAIRanges, PLATFORM_SESSION_DAILY_LIMIT } from
 import { registerLimitFor } from "./lib/register-limit.js";
 import { confirmSecret, verifyConfirmToken, consumeConfirmToken, takeNotes, takeTrip, cleanText } from "./lib/key-confirm.js";
 import { sendKeyLink } from "./lib/key-offer.js";
+import { notify, oneLine } from "./lib/notify.js";
+import { startDigest } from "./lib/digest.js";
 import { markLead } from "./lib/lead-gate.js";
 import { issueVerifiedKey } from "./lib/api-keys.js";
 import { confirmPage, keyPage, messagePage, registerPage, PAGE_CSP } from "./key-pages.js";
@@ -203,6 +205,10 @@ async function startHttp() {
       const issued = issueVerifiedKey(payload.email, payload.name, takeNotes(payload.email));
       if (!issued) return page(409, messagePage("This address already has a key", "It was issued by AirTreks directly. Email partnerships@airtreks.com if you need help with it."));
       console.log(JSON.stringify({ evt: "register_confirmed", existing: issued.existing }));
+      if (!issued.existing) {
+        const said = oneLine(issued.key.notes, 200);
+        notify("New MCP sign-up: " + (oneLine(issued.key.name, 80) || "(no name)") + ", " + oneLine(issued.key.email, 120) + (said ? ". Trying to: " + said : ""));
+      }
       // Searches bought before this address had a key are added now.
       const bought = claimPendingCredits(issued.key);
       // A trip sent with this address earns the free live-fare window, opened now that the address is confirmed.
@@ -596,6 +602,7 @@ async function startHttp() {
   // OpenAI rotates its published egress ranges; keep the openai bucket current
   void refreshOpenAIRanges();
   setInterval(() => void refreshOpenAIRanges(), 24 * 60 * 60 * 1000).unref();
+  startDigest();
 }
 
 // --- Entry point ---
