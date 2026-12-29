@@ -17,7 +17,8 @@
 import { readJsonState, writeJson } from "./store.js";
 import { currentCaller, callerSpendLimit } from "./caller.js";
 import { balanceOf, spendBalance } from "./billing.js";
-import { lookupKey, trialEnded } from "./api-keys.js";
+import { lookupKey } from "./api-keys.js";
+import { inFreeWindow } from "./free-window.js";
 
 const FILE = "spend-ledger.json";
 
@@ -35,8 +36,8 @@ const PAID_DAILY_CEILING = Number.isFinite(parsedPaidCeiling) && parsedPaidCeili
  * keys, and each is allowed its own share, so without a shared ceiling a handful of free keys could
  * use up the whole day's budget for paying customers (AIR-1541). In memory, like the per-caller counts.
  */
-const parsedTrialPool = parseInt(process.env.TRIAL_POOL_DAILY || "600", 10);
-export const TRIAL_POOL_DAILY = Number.isFinite(parsedTrialPool) && parsedTrialPool >= 0 ? parsedTrialPool : 600;
+const parsedTrialPool = parseInt(process.env.TRIAL_POOL_DAILY || "1000", 10);
+export const TRIAL_POOL_DAILY = Number.isFinite(parsedTrialPool) && parsedTrialPool >= 0 ? parsedTrialPool : 1000;
 let trialDay = "";
 let trialSpent = 0;
 
@@ -44,7 +45,7 @@ function isTrialCaller(caller: string | undefined): boolean {
   if (!caller || !caller.startsWith("at_")) return false;
   const rec = lookupKey(caller);
   // A key holding bought searches has paid, so the shared free-key ceiling does not apply to it.
-  return !!rec && rec.tier === "free" && !!rec.trialEndsAt && !trialEnded(rec) && balanceOf(caller) === 0;
+  return !!rec && rec.tier === "free" && !!rec.trialEndsAt && inFreeWindow(rec) && balanceOf(caller) === 0;
 }
 
 /** Per-caller spend today, in memory: it resets on deploy, the global ledger does not. */

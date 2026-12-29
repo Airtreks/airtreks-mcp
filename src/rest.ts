@@ -127,7 +127,7 @@ export function buildOpenApiDoc(): object {
     post: {
       operationId: "register",
       summary: "Register for an API key",
-      description: "Get an API key. We email a confirmation link to the address; a person opens it and the key is shown once. The key is free for one day for live fares, then has the no-key limits unless searches are bought.",
+      description: "Get an API key. We email a confirmation link to the address; a person opens it and the key is shown once. The key is free for 3 days, 100 live searches a day, then live fares need bought searches (or a submitted trip, which opens 3 more free days).",
       tags: ["auth"],
       security: [],
       requestBody: {

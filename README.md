@@ -2,7 +2,7 @@
 
 **The complex-itinerary tool for AI agents.** Multi-stop, round-the-world, open-jaw, surface segments - the trips that standard flight search can't handle. When your user asks for 3+ stops across continents, this server answers with routing analysis built on real AirTreks fare-construction data: 60+ carriers, 53 known dead legs, bookability rates measured from 1,400+ real fare attempts, and 20 proven routing templates from actual bookings.
 
-**Live endpoint:** `https://mcp.airtreks.com/mcp` - free, no API key, 100 requests/day. Price ranges and trip requests are open to everyone. Live fares unlock once you have left your trip with AirTreks (`trip_idea_create`) or have a key (free for one day with an email, then packs of searches).
+**Live endpoint:** `https://mcp.airtreks.com/mcp` - free, no API key, 100 requests/day. Price ranges and trip requests are open to everyone. Live fares are a taste, then you buy: a key with a confirmed email gets 100 live searches a day for 3 days, a trip left with AirTreks (`trip_idea_create`) and a confirmed email earns the same, and after that you buy packs of searches.
 
 Now with **real prices**: a historical range for any route in under a second, live fares for a specific itinerary, and a full multi-stop trip priced across several tickets — the same trip can vary three-fold depending on how it is ticketed, and that is the part no other flight tool will tell you.
 
@@ -34,7 +34,7 @@ Add to `.cursor/mcp.json` (or Cursor Settings → MCP → Add new server):
 
 No API key is needed for price ranges, route planning or the consultant handoff.
 Live fares (`fare_quote`, `itinerary_quote`) unlock once you have left a trip with
-`trip_idea_create`, or have a key: free for one day with a confirmed email (`POST /register` emails a link; a person opens it and the key is shown once),
+`trip_idea_create`, or have a key: free for 3 days (100 live searches a day) with a confirmed email (`POST /register` emails a link; a person opens it and the key is shown once),
 then packs or plans of searches (`GET /balance` with your key lists the links).
 A key also raises your daily limit. Append it to the URL if your client
 cannot send custom headers, as claude.ai connectors cannot:
@@ -180,7 +180,7 @@ Full OpenAPI 3.1 spec: [`https://mcp.airtreks.com/openapi.json`](https://mcp.air
 | `/api/{tool}` | REST twin of each tool (POST, JSON body) |
 | `/openapi.json` | OpenAPI 3.1 spec for the REST surface |
 | `/health` | Health check |
-| `/register` | Get an API key. Open it in a browser for a form, or POST `{"email": ..., "name": ..., "notes": ...}` (name required, notes optional: what you are trying to accomplish); open the link we email and the key is shown once. Free for one day |
+| `/register` | Get an API key. Open it in a browser for a form, or POST `{"email": ..., "name": ..., "notes": ...}` (name required, notes optional: what you are trying to accomplish); open the link we email and the key is shown once. Free for 3 days, 100 live searches a day |
 | `/privacy` | Privacy policy |
 | `/favicon.ico`, `/favicon.svg` | AirTreks mark — the icon AI directories show for this server |
 | `/` | Server info |

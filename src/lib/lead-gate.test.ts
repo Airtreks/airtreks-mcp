@@ -10,6 +10,10 @@ process.env.UPSTREAM_DAILY_BUDGET = "100000";
 delete process.env.LIVE_PRICING_OPEN;
 
 const { registerSelfServeKey, createInternalKey, registerKey } = await import("./api-keys.js");
+process.env.KEY_CONFIRM_SECRET = "k".repeat(40);
+const { setMailer } = await import("./mailer.js");
+const sentLinks: { addr: string; link: string }[] = [];
+setMailer({ isConfigured: () => true, sendConfirmation: async (addr: string, link: string) => { sentLinks.push({ addr, link }); } } as any);
 const gate = await import("./lead-gate.js");
 const { runAsCaller } = await import("./caller.js");
 const { withLeadGate, withLeadMark, TOOLS } = await import("../tools/registry.js");
@@ -68,17 +72,29 @@ test("a locked call never runs the tool and never charges a search", async () =>
   assert.equal(classifyOutcome("fare_quote", out), "locked");
 });
 
-test("submitting a trip unlocks live pricing for that conversation only", async () => {
+test("a trip submitted with no key does not unlock live fares: the traveler is emailed a link to confirm instead", async () => {
   gate._resetLeadGateForTests();
   const mine = SESSION();
-  const other = SESSION();
   const live = withLeadGate(fakeTool("fare_quote", () => ({ options: ["x"] })));
   const submit = withLeadMark(fakeTool("trip_idea_create", () => ({ success: true, tripIdeaId: 7 }), 0));
-
   assert.equal(((await runAsCaller(mine, () => live.fn({}))) as any).liveAccess, "locked");
-  await runAsCaller(mine, () => submit.fn({}));
-  assert.deepEqual(await runAsCaller(mine, () => live.fn({})), { options: ["x"] });
-  assert.equal(((await runAsCaller(other, () => live.fn({}))) as any).liveAccess, "locked", "another conversation stays locked");
+  const out: any = await runAsCaller(mine, () => submit.fn({ email: "traveler@example.com", name: "Tess Traveler" }));
+  assert.equal(out.success, true, "the trip itself still goes through");
+  assert.match(out.liveFares, /emailed traveler@example\.com/);
+  assert.match(out.liveFares, /100 live fare searches a day for 3 days/);
+  assert.equal(((await runAsCaller(mine, () => live.fn({}))) as any).liveAccess, "locked", "still locked until the address is confirmed");
+  assert.equal(sentLinks.at(-1)?.addr, "traveler@example.com");
+});
+
+test("a trip submitted with a key opens the free window for that key", async () => {
+  gate._resetLeadGateForTests();
+  const k = newKey();
+  endTrial(k.key);
+  assert.equal(gate.liveAccess(k.key).allowed, false);
+  const submit = withLeadMark(fakeTool("trip_idea_create", () => ({ success: true, tripIdeaId: 8 }), 0));
+  const out: any = await runAsCaller(k.key, () => submit.fn({ email: "x@example.com", name: "X" }));
+  assert.match(out.liveFares, /on for this key for 3 days \(100 searches a day\)/);
+  assert.deepEqual(gate.liveAccess(k.key), { allowed: true, via: "lead" });
 });
 
 test("a trip already on file counts; a call that only asks questions, or fails, does not", async () => {
@@ -89,20 +105,36 @@ test("a trip already on file counts; a call that only asks questions, or fails, 
     ["success false", { success: false }, false],
   ] as const) {
     gate._resetLeadGateForTests();
-    const who = SESSION();
+    const k = newKey();
+    endTrial(k.key);
     const submit = withLeadMark(fakeTool("trip_idea_create", () => result, 0));
-    await runAsCaller(who, () => submit.fn({}));
-    assert.equal(gate.liveAccess(who).allowed, unlocks, label);
+    await runAsCaller(k.key, () => submit.fn({ email: "x@example.com", name: "X" }));
+    assert.equal(gate.liveAccess(k.key).allowed, unlocks, label);
   }
 });
 
-test("a conversation's unlock ends after 24 hours", () => {
+test("the window a trip opens lasts 3 days, then the key has to buy", () => {
   gate._resetLeadGateForTests();
-  const who = SESSION();
+  const k = newKey();
+  endTrial(k.key);
   const t0 = Date.now();
-  gate.markLead(who, t0);
-  assert.equal(gate.liveAccess(who, t0 + gate.CONVERSATION_UNLOCK_MS - 1000).allowed, true);
-  assert.equal(gate.liveAccess(who, t0 + gate.CONVERSATION_UNLOCK_MS + 1000).allowed, false);
+  gate.markLead(k.key, t0);
+  assert.equal(gate.liveAccess(k.key, t0 + 3 * 86400000 - 1000).allowed, true);
+  assert.deepEqual(gate.liveAccess(k.key, t0 + 3 * 86400000 + 1000), { allowed: false, reason: "trial_ended" });
+  // A second trip does not restart the window.
+  gate.markLead(k.key, t0 + 2 * 86400000);
+  assert.equal(gate.liveAccess(k.key, t0 + 3 * 86400000 + 1000).allowed, false);
+});
+
+test("inside the window a key may spend 100 searches a day, and after it only the no-key allowance", async () => {
+  gate._resetLeadGateForTests();
+  const { callerSpendLimit } = await import("./caller.js");
+  const k = newKey();
+  assert.equal(callerSpendLimit(k.key), 100);
+  endTrial(k.key);
+  assert.equal(callerSpendLimit(k.key), 50);
+  gate.markLead(k.key);
+  assert.equal(callerSpendLimit(k.key), 100, "a trip earns the 100 a day again");
 });
 
 test("a shared AI-platform pool is never unlocked by one person's trip", () => {
@@ -114,16 +146,21 @@ test("a shared AI-platform pool is never unlocked by one person's trip", () => {
 test("an email key in its free day can use live pricing", () => {
   gate._resetLeadGateForTests();
   const k = newKey();
-  assert.deepEqual(gate.liveAccess(k.key), { allowed: true, via: "free day" });
+  assert.deepEqual(gate.liveAccess(k.key), { allowed: true, via: "free days" });
 });
 
-test("after the free day the key is locked until it pays or submits a trip", async () => {
+test("after the free days the key is locked until it pays or submits a trip", async () => {
   gate._resetLeadGateForTests();
   const k = newKey();
   endTrial(k.key);
   const a = gate.liveAccess(k.key);
   assert.deepEqual(a, { allowed: false, reason: "trial_ended" });
-  assert.match(gate.lockedAnswer("trial_ended").tryInstead, /\/balance/);
+  const ended = gate.lockedAnswer("trial_ended") as { buy: string; message: string; tryInstead: string };
+  assert.match(ended.buy, /\/balance/);
+  assert.match(ended.message, /3 free days/);
+  assert.match(ended.buy, /1,000 searches \(\$29\)/, "the pitch says what a pack buys, in trips");
+  assert.match(ended.buy, /round-the-world/);
+  assert.match(ended.tryInstead, /trip_idea_create/);
 
   // Bought searches unlock it.
   writeJson("balances.json", { balances: { [k.key]: 500 }, lastPaidAt: {}, events: [] });
