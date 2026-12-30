@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Trip Planner links
+- Links to Trip Planner carry `utm_source=airtreks-mcp&utm_medium=ai`, so a trip planned in the browser after using the MCP can be traced back to it.
+
 ### Team notifications
 - Posts to one Slack channel (#mcp) when someone confirms a sign-up, when a trip is sent through MCP (request number and route only), and when a pack or plan sells. A short summary of the day before goes out at 8am Pacific. Set `SLACK_MCP_WEBHOOK_URL` to an incoming webhook for the channel; with it unset nothing is sent. Only `hooks.slack.com` addresses are accepted, a failed post never affects the request, and a flood is capped at 60 messages a day.
 

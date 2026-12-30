@@ -12,8 +12,15 @@ const SRC = join(fileURLToPath(new URL(".", import.meta.url)), "..");
 const DEAD_PATH = "airtreks.com/trip-planner";
 
 test("TRIP_PLANNER_URL points at the TripPlanner host, not the airtreks.com path", () => {
-  assert.equal(TRIP_PLANNER_URL, "https://tripplanner.airtreks.com/");
+  const url = new URL(TRIP_PLANNER_URL);
+  assert.equal(url.origin + url.pathname, "https://tripplanner.airtreks.com/");
   assert.ok(!TRIP_PLANNER_URL.includes(DEAD_PATH));
+});
+
+test("TRIP_PLANNER_URL says the visit came from the MCP", () => {
+  const params = new URL(TRIP_PLANNER_URL).searchParams;
+  assert.equal(params.get("utm_source"), "airtreks-mcp");
+  assert.equal(params.get("utm_medium"), "ai");
 });
 
 test("no tool hardcodes a TripPlanner URL", () => {
