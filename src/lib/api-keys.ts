@@ -8,6 +8,7 @@
 
 import { randomBytes } from "node:crypto";
 import { readJson, writeJson } from "./store.js";
+import { isBlockedSignup } from "./blocked-signups.js";
 
 export interface ApiKey {
   key: string;
@@ -121,6 +122,7 @@ export function registerSelfServeKey(email: string, name: string): ApiKey | null
  * cannot restart it. Returns null when the address belongs to a key issued by hand.
  */
 export function issueVerifiedKey(email: string, name: string, notes?: string): { key: ApiKey; existing: boolean } | null {
+  if (isBlockedSignup(email)) return null;
   load();
   const e = normalizeEmail(email);
   const mine = store.keys.filter((k) => normalizeEmail(k.email) === e);
