@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+### Blocked sign-up domains
+- `BLOCKED_SIGNUP_DOMAINS` (comma separated) stops self-serve keys for those email domains and their subdomains. The request is answered as usual, but no link is sent and no key is issued.
+
 ### Team notifications
 - Posts to one Slack channel (#mcp) when someone confirms a sign-up, when a trip is sent through MCP (request number and route only), and when a pack or plan sells. A short summary of the day before goes out at 8am Pacific. Set `SLACK_MCP_WEBHOOK_URL` to an incoming webhook for the channel; with it unset nothing is sent. Only `hooks.slack.com` addresses are accepted, a failed post never affects the request, and a flood is capped at 60 messages a day.
 
